@@ -1,0 +1,769 @@
+import '@fontsource/be-vietnam-pro/400.css'
+import '@fontsource/be-vietnam-pro/500.css'
+import '@fontsource/be-vietnam-pro/600.css'
+import '@fontsource/be-vietnam-pro/700.css'
+import '@fontsource-variable/playfair-display'
+import HanziWriter from 'hanzi-writer'
+import { sample, hasHan, tokensFor, grammarFor, parseLyrics, parseYouTube, timeLabel } from './lesson.js'
+import { audioFormat, audioLimit, loadAudio, saveAudio } from './audio.js'
+import './style.css'
+
+const icons = import.meta.glob('/node_modules/lucide-static/icons/{audio-lines,music-2,library-big,book-open,bookmark,circle-help,chevron-right,arrow-up-right,headphones,plus,volume-2,arrow-left,arrow-right,pen-line,sparkles,upload,link-2,x,check,play,rotate-ccw,languages,list,align-left,type,download,search,eye,eye-off,menu}.svg', { eager: true, query: '?raw', import: 'default' })
+const icon = name => icons[`/node_modules/lucide-static/icons/${name}.svg`] ?? ''
+const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character])
+const han = value => `<span lang="zh">${esc(value)}</span>`
+const storageKey = 'han-ca-v1'
+function readState() {
+  try { return JSON.parse(localStorage.getItem(storageKey)) ?? {} } catch { return {} }
+}
+const savedState = readState()
+const lessons = Array.isArray(savedState.lessons) ? savedState.lessons : []
+const bookmarks = Array.isArray(savedState.bookmarks) ? savedState.bookmarks : []
+const progress = savedState.progress ?? {}
+let lesson = lessons.find(item => item.id === savedState.active) ?? sample
+let index = Math.min(Math.max(progress[lesson.id]?.index || 0, 0), lesson.lines.length - 1)
+let showPinyin = savedState.showPinyin ?? true
+let showTranslation = savedState.showTranslation ?? true
+let currentTokens = []
+let wordIndex = 0
+let panelTab = 'meaning'
+let screen = 'study'
+let importTab = 'manual'
+let config = { youtube: false, ai: false }
+let lookupVersion = 0
+let activeWord
+let lookup = new Map()
+const analysisPending = new WeakSet()
+let strokeWriters = []
+let strokeVersion = 0
+let audioURL
+let clipEnd = null
+let transcription
+let review
+const app = document.querySelector('#app')
+const root = location.pathname
+
+function persist() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify({ lessons, bookmarks, progress, active: lesson.id, showPinyin, showTranslation }))
+    return true
+  } catch {
+    toast('Không lưu được dữ liệu học trong trình duyệt này.')
+    return false
+  }
+}
+function button(label, glyph, action, className = '', attrs = '') {
+  return `<button type="button" class="${className}" data-action="${action}" ${attrs}>${icon(glyph)}${label ? `<span>${label}</span>` : ''}</button>`
+}
+function iconButton(label, glyph, action, className = 'icon-button', attrs = '') {
+  return button('', glyph, action, className, `title="${label}" aria-label="${label}" ${attrs}`)
+}
+function status() {
+  return progress[lesson.id] ??= { index: 0, done: [] }
+}
+function wordKey(word) { return `${word.text}|${word.pinyin}` }
+
+app.innerHTML = `
+  <aside class="sidebar" id="sidebar">
+    <a href="${esc(root)}" class="brand" data-action="study" aria-label="Hán Ca, phòng học">
+      <span class="logo">${icon('audio-lines')}</span><span><strong>Hán Ca</strong><small>CHINESE THROUGH SONGS</small></span>
+    </a>
+    <p class="sidebar-label">KHÔNG GIAN HỌC</p>
+    <nav aria-label="Điều hướng chính">
+      ${button('Phòng học', 'book-open', 'study', 'nav-item')}
+      ${button('Thư viện bài hát', 'library-big', 'library', 'nav-item')}
+      ${button('Từ đã lưu', 'bookmark', 'saved', 'nav-item')}
+    </nav>
+    <div class="sidebar-bottom">
+      <div class="language"><span class="language-mark" lang="zh">中</span><span><strong>Tiếng Trung</strong><small>Quan Thoại · 简体 / 繁體</small></span></div>
+      ${button('Hướng dẫn', 'circle-help', 'help', 'nav-item help-nav')}
+    </div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar">
+      <div class="breadcrumb">${iconButton('Mở điều hướng', 'menu', 'menu', 'icon-button mobile-menu', 'aria-expanded="false" aria-controls="sidebar"')}<span>Không gian học</span>${icon('chevron-right')}<strong id="crumb">Phòng học</strong></div>
+      ${button('Nhập bài hát', 'plus', 'import', 'primary top-import')}
+    </header>
+    <main id="main"></main>
+  </div>
+  <dialog id="import-dialog">
+    <form id="import-form">
+      <div class="modal-heading"><div><h2>Nhập bài hát</h2><p>Tạo bài học từ lời hoặc phụ đề tiếng Trung.</p></div>${iconButton('Đóng', 'x', 'close')}</div>
+      <div class="dialog-tabs" aria-label="Nguồn bài hát">
+        ${button('Dán lời hoặc nhập file', 'align-left', 'mode-manual', 'mode')}
+        ${button('Link YouTube', 'link-2', 'mode-youtube', 'mode')}
+        ${button('Tệp âm thanh', 'headphones', 'mode-audio', 'mode')}
+      </div>
+      <div id="audio-fields" hidden>
+        <label class="field">Tệp âm thanh<input name="audio" type="file" accept=".mp3,.wav,.m4a,.flac,.ogg,.webm,.mp4"></label>
+        <p class="hint" id="audio-hint"></p>
+        <div id="audio-transcription" hidden>
+          <label class="consent"><input type="checkbox" name="audioPermission"> Mình đồng ý gửi tệp này tới OpenAI để nhận dạng lời.</label>
+          ${button('Nhận dạng lời tự động', 'sparkles', 'transcribe', 'secondary')}
+        </div>
+      </div>
+      <label class="field">Tên bài hát<input name="title" maxlength="90" placeholder="Ví dụ: Ánh trăng bên sông"></label>
+      <div id="youtube-fields" hidden>
+        <label class="field">Link YouTube<input name="url" type="text" inputmode="url" autocomplete="off" placeholder="https://www.youtube.com/watch?v=…"></label>
+        <p class="hint" id="youtube-hint"></p>
+        <div id="youtube-permission">
+          <label class="consent"><input type="checkbox" name="permission"> Mình có quyền nhập lời hoặc phụ đề từ video này.</label>
+          ${button('Kết nối YouTube để lấy phụ đề', 'download', 'youtube-connect', 'secondary')}
+        </div>
+      </div>
+      <label class="field">Lời tiếng Trung hoặc phụ đề<textarea name="lyrics" maxlength="100000" rows="5" placeholder="Dán lời ở đây, mỗi câu trên một dòng…"></textarea></label>
+      <label class="file-field">${icon('upload')} <span id="file-label">Chọn file TXT, SRT hoặc VTT</span><input name="file" type="file" accept=".txt,.srt,.vtt,text/plain,text/vtt"></label>
+      <p class="form-error" id="import-error" role="alert" hidden></p>
+      <div class="modal-actions">${button('Hủy', '', 'close', 'secondary')}<button class="primary" type="submit">${icon('arrow-right')}<span>Bắt đầu học</span></button></div>
+    </form>
+  </dialog>
+  <dialog id="help-dialog">
+    <div class="modal-heading"><div><h2>Cách học với Hán Ca</h2><p>Đi theo nhịp của riêng cậu.</p></div>${iconButton('Đóng', 'x', 'close')}</div>
+    <ol class="help-steps">
+      <li><strong>Nhập nội dung.</strong> Dán lời, mở file TXT/SRT/VTT, ghép lời với tệp âm thanh hoặc nhập phụ đề từ video YouTube mà cậu có quyền chỉnh sửa.</li>
+      <li><strong>Đọc từng câu.</strong> Bấm từ tiếng Trung để tra nghĩa, nghe phát âm hoặc xem thứ tự nét.</li>
+      <li><strong>Tự kiểm tra.</strong> Ẩn pinyin rồi đọc thành tiếng. Sau khi xem nghĩa và cấu trúc câu, đánh dấu câu đã học.</li>
+      <li><strong>Ôn từ.</strong> Lưu từ vào sổ và xuất CSV. Bài học và tiến độ được lưu trên trình duyệt này.</li>
+    </ol>
+    <p class="hint">Dùng phím ← / → để chuyển câu. Phát âm cần giọng tiếng Trung của trình duyệt hoặc hệ điều hành.</p>
+  </dialog>
+  <dialog id="review-dialog" aria-label="Ôn tập từ đã lưu"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>`
+
+const main = document.querySelector('#main')
+const importDialog = document.querySelector('#import-dialog')
+const importForm = document.querySelector('#import-form')
+const field = name => importForm.elements.namedItem(name)
+let toastTimer
+function toast(text) {
+  const element = document.querySelector('#toast')
+  element.textContent = text
+  element.classList.add('visible')
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => element.classList.remove('visible'), 3800)
+}
+
+function navigate(view) {
+  if (audioURL) {
+    const audio = document.querySelector('#lesson-audio')
+    audio?.pause()
+    URL.revokeObjectURL(audioURL)
+    audioURL = undefined
+  }
+  screen = view
+  app.classList.remove('nav-open')
+  document.querySelector('.mobile-menu').setAttribute('aria-expanded', 'false')
+  document.querySelector('#crumb').textContent = { study: 'Phòng học', library: 'Thư viện bài hát', saved: 'Từ đã lưu' }[view]
+  for (const tab of app.querySelectorAll('.nav-item[data-action]')) {
+    if (tab.dataset.action === view) tab.setAttribute('aria-current', 'page')
+    else tab.removeAttribute('aria-current')
+  }
+  if (view === 'study') renderStudy()
+  if (view === 'library') renderLibrary()
+  if (view === 'saved') renderSaved()
+}
+
+function renderStudy() {
+  const demo = lesson.id === sample.id
+  main.innerHTML = `
+    <section class="hero">
+      <div class="hero-art"></div>
+      <div class="hero-content">
+        <div class="hero-kicker">${icon('music-2')}${demo ? 'BÀI HỌC MẪU' : 'BÀI HÁT CỦA CẬU'}</div>
+        <h1>${esc(lesson.title)}</h1>
+        ${demo ? `<div class="hero-han" lang="zh">${sample.han}</div>` : ''}
+        <div class="hero-meta"><span>${icon('headphones')} Tiếng Quan Thoại</span><i></i><span>${lesson.lines.length} câu hát</span></div>
+      </div>
+    </section>
+    ${lesson.video ? `<section class="video-card" aria-label="Video YouTube"><div id="video-target"></div><div class="video-toolbar">${button('Mở video tại đây', 'play', 'video', 'secondary')}<a href="https://www.youtube.com/watch?v=${esc(lesson.video)}" target="_blank" rel="noopener noreferrer">Xem trên YouTube ${icon('arrow-up-right')}</a></div></section>` : ''}
+    ${lesson.audio ? '<section class="video-card audio-card" aria-label="Tệp âm thanh"><audio id="lesson-audio" controls preload="metadata"></audio><p class="hint" id="audio-status" role="status">Đang mở tệp âm thanh…</p></section>' : ''}
+    <div class="study-grid">
+      <div class="lesson-column">
+        <section class="card sentence-card" id="sentence-card" aria-label="Học từng câu"></section>
+        <section class="card grammar-card" id="grammar-card"></section>
+        <section class="card playlist-card" id="playlist-card"></section>
+      </div>
+      <aside class="card word-card" id="word-card" aria-label="Giải nghĩa từ"></aside>
+    </div>`
+  renderLine()
+  if (lesson.audio) attachAudio(lesson)
+}
+
+function renderLine() {
+  const line = lesson.lines[index]
+  currentTokens = tokensFor(line)
+  if (!currentTokens[wordIndex]?.selectable) wordIndex = currentTokens.findIndex(word => word.selectable)
+  const done = status().done.includes(index)
+  const total = lesson.lines.length
+  document.querySelector('#sentence-card').innerHTML = `
+    <div class="card-top"><div class="label-with-icon">${icon('audio-lines')}<span>CÂU HÁT</span></div>
+      <div class="step-counter"><strong>${String(index + 1).padStart(2, '0')}</strong><span> / ${String(total).padStart(2, '0')}</span></div>
+    </div>
+    <div class="line-progress" aria-label="Vị trí câu hiện tại"><div style="width:${(index + 1) / total * 100}%"></div></div>
+    <div class="sentence-body">
+      <div class="sentence-label"><span>${Number.isFinite(line.start) ? timeLabel(line.start) : 'HÁN TỰ & PINYIN'}</span>
+        ${button('Pinyin', showPinyin ? 'eye' : 'eye-off', 'toggle-pinyin', 'text-button pinyin-toggle', `aria-pressed="${showPinyin}"`)}
+      </div>
+      <div class="tokens">${currentTokens.map((word, i) => {
+        if (!word.selectable) return /^\s+$/u.test(word.text) ? ' ' : `<span class="punctuation">${esc(word.text)}</span>`
+        return `<button class="token" type="button" data-action="word" data-index="${i}" aria-pressed="${i === wordIndex}">${han(word.text)}${showPinyin ? `<small>${esc(word.pinyin)}</small>` : ''}</button>`
+      }).join('')}</div>
+      ${translationHTML(line)}
+      <div class="listen-actions">${button('Nghe phát âm', 'volume-2', 'speak-line', 'secondary listen')}
+        ${(lesson.video || lesson.audio) && Number.isFinite(line.start) ? button('Nghe đoạn hát', 'play', 'media-line', 'secondary listen') : ''}</div>
+    </div>
+    <div class="sentence-actions">
+      ${button('Câu trước', 'arrow-left', 'prev', 'secondary', index === 0 ? 'disabled' : '')}
+      ${button(done ? 'Đã học' : 'Đánh dấu đã học', 'check', 'done', 'text-button done-button', `aria-pressed="${done}"`)}
+      ${button('Câu tiếp', 'arrow-right', 'next', 'primary next', index === total - 1 ? 'disabled' : '')}
+    </div>`
+  renderGrammar()
+  renderPlaylist()
+  renderWord()
+}
+
+function translationHTML(line) {
+  const translation = line.analysis?.translation ?? line.translation
+  if (!translation) return ''
+  return `<div class="translation"><div>${icon('languages')} ${showTranslation ? esc(translation) : 'Đã ẩn bản dịch'}</div>${iconButton(showTranslation ? 'Ẩn bản dịch' : 'Hiện bản dịch', showTranslation ? 'eye-off' : 'eye', 'toggle-translation', 'icon-button mini')}</div>`
+}
+
+function renderGrammar() {
+  const line = lesson.lines[index]
+  const analysis = line.analysis
+  const items = analysis?.grammar ?? grammarFor(line)
+  document.querySelector('#grammar-card').innerHTML = `
+    <div class="section-title"><span class="section-icon peach">${icon('align-left')}</span><div><h2>Cấu trúc câu</h2><p>${analysis ? 'Giải thích theo ngữ cảnh' : line.grammar ? 'Tìm hiểu cách câu hát được tạo thành' : 'Mẫu ngữ pháp nhận diện tự động'}</p></div></div>
+    <div class="grammar-list">${items.length ? items.map(item => `<article><h3>${esc(item.pattern)}</h3><p>${esc(item.detail)}</p></article>`).join('') : '<p class="muted">Chưa nhận diện được mẫu ngữ pháp rõ ràng trong câu này.</p>'}</div>
+    ${!line.grammar && !analysis && config.ai ? `<div class="analysis-action">${button(analysisPending.has(line) ? 'Đang phân tích…' : 'Dịch và phân tích chi tiết', 'sparkles', 'analyze', 'secondary', analysisPending.has(line) ? 'disabled' : '')}<small>Gửi câu đang học tới OpenAI.</small></div>` : ''}`
+}
+
+function renderPlaylist() {
+  const { done } = status()
+  document.querySelector('#playlist-card').innerHTML = `
+    <div class="section-title"><span class="section-icon mint">${icon('list')}</span><div><h2>Danh sách câu hát</h2><p>${done.length} / ${lesson.lines.length} câu đã học</p></div></div>
+    <ol class="playlist">${lesson.lines.map((line, i) => `<li>
+      <button type="button" data-action="jump" data-index="${i}" ${i === index ? 'aria-current="step"' : ''}>
+        <span class="playlist-number">${done.includes(i) ? icon('check') : String(i + 1).padStart(2, '0')}</span>${han(line.text)}
+        <span class="playlist-time">${timeLabel(line.start)}</span>${icon('chevron-right')}
+      </button></li>`).join('')}</ol>`
+}
+
+function renderWord() {
+  const token = currentTokens[wordIndex]
+  activeWord = token && {
+    text: token.text, pinyin: token.pinyin,
+    local: (() => {
+      const item = lesson.lines[index].analysis?.words?.find(word => word.word === token.text)
+      return item?.meanings?.length ? [item.type, item.meanings] : token.local
+    })(),
+  }
+  paintWord()
+}
+
+function paintWord() {
+  strokeVersion++
+  strokeWriters = []
+  const box = document.querySelector('#word-card')
+  const word = activeWord
+  if (!word) { box.innerHTML = '<p class="muted">Chọn một từ để tra cứu.</p>'; return }
+  const bookmarked = bookmarks.some(item => wordKey(item) === wordKey(word))
+  const chars = [...word.text].filter(hasHan)
+  box.innerHTML = `
+    <div class="word-heading"><div class="label-with-icon">${icon('book-open')}<span>GIẢI NGHĨA TỪ</span></div>${iconButton(bookmarked ? 'Bỏ lưu từ' : 'Lưu từ', 'bookmark', 'bookmark', 'icon-button bookmark-button', `aria-pressed="${bookmarked}"`)}</div>
+    <div class="word-feature">
+      <div class="featured-han" lang="zh">${esc(word.text)}</div>
+      <div class="word-pronunciation"><span>${esc(word.pinyin)}</span>${iconButton('Nghe phát âm từ', 'volume-2', 'speak-word', 'icon-button sound-button')}</div>
+    </div>
+    <div class="word-tabs" aria-label="Nội dung từ vựng">
+      ${button('Nghĩa của từ', 'book-open', 'meaning', 'word-tab', `aria-pressed="${panelTab === 'meaning'}"`)}
+      ${button('Cách viết', 'pen-line', 'writing', 'word-tab', `aria-pressed="${panelTab === 'writing'}"`)}
+    </div>
+    <div class="word-details">${panelTab === 'meaning' ? `
+      ${word.local ? `<span class="word-tag">${esc(word.local[0])}</span><ul class="definitions">${word.local[1].map(note => `<li>${esc(note)}</li>`).join('')}</ul>` : ''}
+      <div id="dictionary"></div>`
+      : `<div class="stroke-grid">${chars.map((character, i) => `<div class="stroke-item"><div class="stroke-square" id="stroke-${i}" aria-label="Thứ tự nét chữ ${esc(character)}"></div>${han(character)}</div>`).join('')}</div>
+      <div class="stroke-actions">${button('Thứ tự nét', 'play', 'animate', 'secondary', 'disabled')}${button('Tập viết', 'pen-line', 'quiz', 'secondary', 'disabled')}</div>`}</div>
+    <div class="word-footer">${icon('sparkles')}${screen === 'study' ? 'Chạm vào một từ trong câu để khám phá.' : 'Ôn nghĩa, nghe phát âm rồi thử viết lại.'}</div>`
+  if (panelTab === 'meaning') loadDictionary(word)
+  else loadStrokes(chars)
+}
+
+async function loadDictionary(word) {
+  const version = ++lookupVersion
+  const box = document.querySelector('#dictionary')
+  try {
+    if (!lookup.has(word.text)) {
+      const response = await fetch(`/api/dictionary?word=${encodeURIComponent(word.text)}`)
+      if (!response.ok) throw Error()
+      lookup.set(word.text, await response.json())
+    }
+    if (version !== lookupVersion || !box.isConnected) return
+    const entries = lookup.get(word.text)
+    if (!entries.length) {
+      if (!word.local) box.innerHTML = '<p class="muted">Chưa có mục từ trong từ điển.</p>'
+      return
+    }
+    box.innerHTML = `<details class="dictionary-extra" ${word.local ? '' : 'open'}><summary>CC-CEDICT · nghĩa tiếng Anh</summary>
+      <ul class="dictionary-entries">${entries.map(entry => `<li><div><strong>${han(entry.simplified)}${entry.traditional !== entry.simplified ? ` / ${han(entry.traditional)}` : ''}</strong> <small>${esc(entry.reading)}</small></div><span>${esc(entry.meanings.join(' · '))}</span></li>`).join('')}</ul></details>`
+  } catch {
+    if (box.isConnected && !word.local) box.innerHTML = '<p class="muted">Không thể tải từ điển. Chọn lại từ để thử lại.</p>'
+  }
+}
+
+async function loadStrokes(chars) {
+  const version = strokeVersion
+  const entries = await Promise.all(chars.map(async (character, i) => {
+    const box = document.querySelector(`#stroke-${i}`)
+    try {
+      const response = await fetch(`/api/strokes/${encodeURIComponent(character)}`)
+      if (!response.ok) throw Error()
+      const data = await response.json()
+      if (version !== strokeVersion || !box?.isConnected) return null
+      return HanziWriter.create(box, character, { width: 68, height: 68, padding: 7, strokeColor: '#245b4b', outlineColor: '#c0d5c8', drawingColor: '#245b4b', delayBetweenStrokes: 150, charDataLoader: (_char, done) => done(data) })
+    } catch {
+      if (box?.isConnected) box.innerHTML = `<span title="Chưa có dữ liệu nét">${han(character)}</span>`
+      return null
+    }
+  }))
+  if (version !== strokeVersion) return
+  strokeWriters = entries.filter(Boolean)
+  document.querySelectorAll('.stroke-actions button').forEach(button => { button.disabled = !strokeWriters.length })
+  if (!strokeWriters.length) toast('Chưa có dữ liệu nét cho những chữ này.')
+}
+
+function renderLibrary() {
+  main.innerHTML = `<div class="page-intro"><h1>Thư viện bài hát</h1><p>Mở lại một bài và tiếp tục từ câu đang học.</p></div>
+    <div class="library-grid">${[sample, ...lessons].map((item, i) => {
+      const count = progress[item.id]?.done?.length ?? 0
+      return `<article class="card library-item">
+        <span class="section-icon mint">${icon('music-2')}</span>
+        <div><h2>${esc(item.title)}</h2><p>${count} / ${item.lines.length} câu đã học</p></div>
+        ${iconButton('Mở bài học', 'arrow-up-right', 'open-lesson', 'icon-button', `data-index="${i}"`)}
+      </article>`
+    }).join('')}</div>`
+}
+
+function renderSaved() {
+  main.innerHTML = `<div class="page-intro"><h1>Từ đã lưu</h1><p>Nghe lại, xem nghĩa và luyện viết những từ cậu muốn nhớ.</p></div>
+    <div class="study-grid"><section class="card saved-card"><div class="saved-toolbar">
+      <label class="search-field">${icon('search')}<input id="saved-search" type="search" placeholder="Tìm Hán tự, pinyin hoặc nghĩa" aria-label="Tìm từ đã lưu"></label>
+      ${button('Ôn từ', 'book-open', 'review', 'secondary', bookmarks.length ? '' : 'disabled')}
+      ${button('CSV', 'download', 'export', 'secondary', bookmarks.length ? 'title="Xuất từ đã lưu"' : 'disabled')}
+    </div><div id="saved-list"></div></section><aside class="card word-card" id="word-card" aria-label="Giải nghĩa từ"></aside></div>`
+  activeWord = bookmarks[0]
+  panelTab = 'meaning'
+  updateSavedList()
+  paintWord()
+}
+
+function updateSavedList() {
+  const fold = text => text.toLowerCase().normalize('NFD').replace(/\p{Mark}/gu, '').replaceAll('đ', 'd')
+  const query = fold(document.querySelector('#saved-search').value).trim()
+  const matches = bookmarks.map((word, i) => ({ word, i })).filter(({ word }) => fold([word.text, word.pinyin, ...(word.local?.[1] ?? []), ...(word.english ?? [])].join(' ')).includes(query))
+  document.querySelector('#saved-list').innerHTML = matches.length ? `<ul class="saved-list">${matches.map(({ word, i }) => `<li>
+    <button type="button" data-action="saved-word" data-index="${i}" aria-pressed="${activeWord === word}"><span>${han(word.text)}<small>${esc(word.pinyin)}</small></span><span>${esc(word.local?.[1]?.[0] ?? '')}</span>${icon('chevron-right')}</button></li>`).join('')}</ul>`
+    : `<p class="muted empty">${bookmarks.length ? 'Không tìm thấy từ phù hợp.' : 'Bấm biểu tượng đánh dấu khi tra một từ để lưu vào đây.'}</p>`
+}
+
+function changeLine(next, returnFocus) {
+  if (next < 0 || next >= lesson.lines.length || next === index) return
+  index = next
+  status().index = index
+  wordIndex = 0
+  panelTab = 'meaning'
+  persist()
+  renderLine()
+  if (returnFocus) {
+    const selector = returnFocus === 'jump' ? `[data-action="jump"][data-index="${index}"]` : `[data-action="${returnFocus}"]:not([disabled])`
+    main.querySelector(selector)?.focus({ preventScroll: true })
+  }
+}
+
+function selectLesson(item) {
+  lesson = item
+  index = status().index
+  wordIndex = 0
+  panelTab = 'meaning'
+  const saved = persist()
+  navigate('study')
+  window.scrollTo(0, 0)
+  return saved
+}
+
+function speak(text) {
+  const synth = window.speechSynthesis
+  if (!synth) return toast('Trình duyệt này chưa hỗ trợ đọc thành tiếng.')
+  const voices = synth.getVoices()
+  const voice = voices.find(item => /^(zh[-_](CN|Hans)|cmn)(?:$|[-_])/i.test(item.lang)) ?? voices.find(item => /^zh(?:[-_](?!HK|yue)|$)/i.test(item.lang))
+  if (voices.length && !voice) return toast('Hãy cài giọng Quan Thoại trong trình duyệt hoặc hệ điều hành.')
+  const utterance = new SpeechSynthesisUtterance(text)
+  utterance.lang = voice?.lang ?? 'zh-CN'
+  if (voice) utterance.voice = voice
+  utterance.rate = 0.83
+  utterance.onerror = event => { if (!['canceled', 'interrupted'].includes(event.error)) toast('Không phát được. Hãy kiểm tra giọng Quan Thoại trên thiết bị.') }
+  synth.cancel()
+  synth.speak(utterance)
+}
+
+function playVideo(line) {
+  if (!lesson.video) return
+  const start = Number.isFinite(line?.start) ? Math.floor(line.start) : null
+  const end = Number.isFinite(line?.end) ? Math.ceil(line.end) : null
+  const params = new URLSearchParams({ playsinline: '1', rel: '0' })
+  if (start !== null) params.set('start', start)
+  if (end !== null) params.set('end', end)
+  if (start !== null) params.set('autoplay', '1')
+  const target = document.querySelector('#video-target')
+  target.innerHTML = `<iframe title="Video bài hát trên YouTube" src="https://www.youtube-nocookie.com/embed/${esc(lesson.video)}?${params}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`
+  if (line) target.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+}
+
+async function attachAudio(item) {
+  const audio = document.querySelector('#lesson-audio')
+  const message = document.querySelector('#audio-status')
+  try {
+    const file = await loadAudio(item.id)
+    if (!audio.isConnected) return
+    if (!file) throw Error()
+    audioURL = URL.createObjectURL(file)
+    audio.src = audioURL
+    clipEnd = null
+    message.hidden = true
+    audio.addEventListener('error', () => {
+      message.hidden = false
+      message.textContent = 'Trình duyệt không phát được định dạng âm thanh này.'
+    })
+    audio.addEventListener('timeupdate', () => {
+      if (clipEnd !== null && audio.currentTime >= clipEnd) { audio.pause(); clipEnd = null }
+    })
+  } catch {
+    if (audio.isConnected) message.textContent = 'Không tìm thấy tệp âm thanh đã lưu trong trình duyệt.'
+  }
+}
+
+function playMediaLine() {
+  const line = lesson.lines[index]
+  if (lesson.video) return playVideo(line)
+  const audio = document.querySelector('#lesson-audio')
+  if (!audioURL || !audio || !audio.readyState) return toast('Tệp âm thanh chưa sẵn sàng.')
+  if (line.start >= audio.duration) return toast('Mốc phụ đề nằm ngoài độ dài tệp âm thanh.')
+  audio.currentTime = line.start
+  clipEnd = line.end
+  audio.play().catch(() => toast('Không phát được đoạn này.'))
+}
+
+function setImportTab(tab) {
+  importTab = tab
+  document.querySelector('#youtube-fields').hidden = tab !== 'youtube'
+  document.querySelector('#audio-fields').hidden = tab !== 'audio'
+  document.querySelector('#audio-transcription').hidden = !config.ai
+  document.querySelector('#audio-hint').textContent = config.ai
+    ? 'Tối đa 24 MB. Cậu có thể nhập phụ đề có mốc thời gian, dán lời hoặc dùng OpenAI để nhận dạng lời. Hãy nghe lại và sửa bản nhận dạng trước khi học.'
+    : 'Tối đa 24 MB. Ghép tệp với lời đã có hoặc phụ đề SRT/VTT. Nhận dạng tự động cần cấu hình OpenAI.'
+  document.querySelector('#youtube-permission').hidden = !config.youtube
+  document.querySelector('#youtube-hint').textContent = config.youtube
+    ? 'Tự động nhập phụ đề tiếng Trung nếu tài khoản Google có quyền chỉnh sửa phụ đề của video.'
+    : 'Tự động nhập cần kết nối Google được cấu hình trên máy chủ. Cậu vẫn có thể gắn video và dán lời hoặc chọn file phụ đề.'
+  for (const option of importForm.querySelectorAll('.mode')) option.setAttribute('aria-pressed', String(option.dataset.action === `mode-${tab}`))
+  field('url').required = tab === 'youtube'
+  field('audio').required = tab === 'audio'
+  if (!transcription) importError('')
+}
+function importError(message) {
+  const box = document.querySelector('#import-error')
+  box.hidden = !message
+  box.textContent = message
+}
+function openImport() {
+  importError('')
+  setImportTab(importTab)
+  if (!importDialog.open) importDialog.showModal()
+}
+async function addLesson(lines, video, title, file) {
+  if (!lines.length) { importError('Chưa tìm thấy câu nào có Hán tự. Hãy kiểm tra lại lời hoặc định dạng phụ đề.'); return false }
+  if (lines.length > 400 || lines.some(line => line.text.length > 240)) {
+    importError('Mỗi bài tối đa 400 câu, mỗi câu tối đa 240 ký tự. Hãy chia phần lời dài thành nhiều bài.')
+    return false
+  }
+  const item = { id: crypto.randomUUID?.() ?? String(Date.now()), title: title.trim() || (video ? 'Bài hát từ YouTube' : file?.name.replace(/\.[^.]+$/, '') || 'Bài hát mới'), lines, ...(video ? { video } : {}) }
+  if (file) {
+    const submit = importForm.querySelector('button[type="submit"]')
+    submit.disabled = true
+    try { await saveAudio(item.id, file); item.audio = true }
+    catch { importError('Không lưu được tệp âm thanh trong trình duyệt. Hãy kiểm tra dung lượng lưu trữ.'); return false }
+    finally { submit.disabled = false }
+  }
+  lessons.push(item)
+  const saved = selectLesson(item)
+  importDialog.close()
+  importForm.reset()
+  document.querySelector('#file-label').textContent = 'Chọn file TXT, SRT hoặc VTT'
+  if (saved) toast('Đã thêm bài hát vào thư viện.')
+  return true
+}
+
+importForm.addEventListener('submit', event => {
+  event.preventDefault()
+  const video = importTab === 'youtube' ? parseYouTube(field('url').value) : null
+  if (importTab === 'youtube' && !video) return importError('Link YouTube chưa hợp lệ.')
+  const audio = importTab === 'audio' ? field('audio').files[0] : null
+  if (audio && (!audioFormat(audio) || !audio.size || audio.size > audioLimit)) return importError('Hãy chọn tệp âm thanh đúng định dạng, tối đa 24 MB.')
+  addLesson(parseLyrics(field('lyrics').value), video, field('title').value, audio)
+})
+
+async function transcribe() {
+  if (transcription || !config.ai) return
+  const file = field('audio').files[0]
+  const format = audioFormat(file)
+  if (!format || !file.size || file.size > audioLimit) return importError('Hãy chọn tệp âm thanh đúng định dạng, tối đa 24 MB.')
+  if (!field('audioPermission').checked) return importError('Hãy xác nhận gửi tệp để nhận dạng lời.')
+  const button = importForm.querySelector('[data-action="transcribe"]')
+  const label = button.querySelector('span')
+  const controller = new AbortController()
+  transcription = controller
+  button.disabled = true
+  label.textContent = 'Đang nhận dạng lời…'
+  importError('')
+  try {
+    const response = await fetch(`/api/transcribe?format=${format}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file, signal: controller.signal })
+    if (!response.ok) throw Error()
+    const { text } = await response.json()
+    if (!importDialog.open || importTab !== 'audio' || field('audio').files[0] !== file) return
+    field('lyrics').value = text
+    field('lyrics').focus()
+    toast('Đã nhận dạng. Cậu có thể sửa phần lời trước khi học.')
+  } catch {
+    if (!controller.signal.aborted) importError('Chưa nhận dạng được lời tiếng Trung. Cậu có thể thử tệp khác hoặc nhập lời thủ công.')
+  } finally {
+    transcription = undefined
+    button.disabled = false
+    label.textContent = 'Nhận dạng lời tự động'
+  }
+}
+
+importDialog.addEventListener('close', () => transcription?.abort())
+field('audio').addEventListener('change', () => {
+  transcription?.abort()
+  importError('')
+})
+
+field('file').addEventListener('change', async () => {
+  const input = field('file')
+  const file = input.files[0]
+  if (!file) return
+  if (file.size > 400_000) return importError('File quá lớn. Hãy chia lời thành nhiều phần nhỏ hơn.')
+  try {
+    const content = await file.text()
+    if (input.files[0] !== file) return
+    if (content.length > 100_000) return importError('File có quá nhiều ký tự. Hãy chia lời thành nhiều phần nhỏ hơn.')
+    field('lyrics').value = content
+    document.querySelector('#file-label').textContent = file.name
+    if (!field('title').value.trim()) field('title').value = file.name.replace(/\.[^.]+$/, '').slice(0, 90)
+    importError('')
+  } catch { importError('Không đọc được file. Hãy chọn lại file văn bản UTF-8.') }
+})
+
+function connect() {
+  const video = parseYouTube(field('url').value)
+  if (!video) return importError('Link YouTube chưa hợp lệ.')
+  if (!field('permission').checked) return importError('Hãy xác nhận quyền nhập lời hoặc phụ đề.')
+  try { sessionStorage.setItem('han-ca-draft', JSON.stringify({ title: field('title').value, url: field('url').value, lyrics: field('lyrics').value })) } catch { /* the authorized import can proceed */ }
+  location.assign(`/api/youtube/connect?video=${video}&authorized=yes`)
+}
+
+async function oauthResult() {
+  const result = new URLSearchParams(location.search).get('youtube')
+  if (!result) return
+  history.replaceState(null, '', root)
+  try {
+    const draft = JSON.parse(sessionStorage.getItem('han-ca-draft') || '{}')
+    for (const name of ['title', 'url', 'lyrics']) field(name).value = draft[name] ?? ''
+    sessionStorage.removeItem('han-ca-draft')
+  } catch { /* browser storage is optional */ }
+  setImportTab('youtube')
+  openImport()
+  if (result === 'ready') {
+    try {
+      const response = await fetch('/api/youtube/result', { method: 'POST' })
+      if (!response.ok) throw Error()
+      const { video, captions } = await response.json()
+      field('url').value = `https://www.youtube.com/watch?v=${video}`
+      if (captions.length <= 100_000) field('lyrics').value = captions
+      await addLesson(parseLyrics(captions, true), video, field('title').value)
+      return
+    } catch { importError('Phiên nhập đã hết hạn. Hãy kết nối lại với YouTube.'); return }
+  }
+  importError({
+    'no-track': 'Video chưa có phụ đề tiếng Trung khả dụng. Cậu có thể dán lời hoặc chọn file.',
+    'too-large': 'Bản phụ đề quá lớn. Hãy nhập các phần cần học bằng file.',
+    cancelled: 'Kết nối Google đã bị hủy.',
+    invalid: 'Phiên kết nối không hợp lệ hoặc đã hết hạn. Hãy thử lại.',
+  }[result] ?? 'YouTube chưa cung cấp được phụ đề. Hãy kiểm tra quyền chỉnh sửa hoặc nhập file.')
+}
+
+async function analyze() {
+  const line = lesson.lines[index]
+  if (analysisPending.has(line)) return
+  const words = [...new Set(currentTokens.filter(word => word.selectable && word.text.length <= 40).map(word => word.text))].slice(0, 75)
+  analysisPending.add(line)
+  renderGrammar()
+  try {
+    const response = await fetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: line.text, words }) })
+    if (!response.ok) throw Error()
+    line.analysis = await response.json()
+    persist()
+  } catch { toast('Chưa phân tích được câu này. Cậu có thể thử lại.') }
+  finally {
+    analysisPending.delete(line)
+    if (screen === 'study' && lesson.lines[index] === line) renderLine()
+  }
+}
+
+function toggleBookmark() {
+  if (!activeWord) return
+  const savedIndex = bookmarks.findIndex(item => wordKey(item) === wordKey(activeWord))
+  if (savedIndex < 0) {
+    const english = lookup.get(activeWord.text)?.[0]?.meanings
+    bookmarks.unshift({ ...activeWord, ...(english?.length ? { english } : {}) })
+    toast('Đã lưu từ vào sổ.')
+  }
+  else { bookmarks.splice(savedIndex, 1); toast('Đã bỏ lưu từ.') }
+  persist()
+  if (screen === 'saved') {
+    activeWord = bookmarks[Math.min(savedIndex, bookmarks.length - 1)]
+    document.querySelector('[data-action="export"]').disabled = !bookmarks.length
+    document.querySelector('[data-action="review"]').disabled = !bookmarks.length
+    updateSavedList()
+  }
+  paintWord()
+  main.querySelector('[data-action="bookmark"]')?.focus({ preventScroll: true })
+}
+function downloadWords() {
+  const csvCell = value => {
+    const text = String(value ?? '')
+    return '"' + (/^\s*[=+\-@\t\r]/.test(text) ? "'" : '') + text.replaceAll('"', '""') + '"'
+  }
+  const csv = [['Hán tự', 'Pinyin', 'Từ loại', 'Nghĩa tiếng Việt', 'Nghĩa tiếng Anh (CC-CEDICT)'], ...bookmarks.map(word => [word.text, word.pinyin, word.local?.[0], word.local?.[1]?.join('; '), word.english?.join('; ')])]
+    .map(row => row.map(csvCell).join(',')).join('\r\n')
+  const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }))
+  const link = Object.assign(document.createElement('a'), { href: url, download: 'han-ca-tu-vung.csv' })
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+const reviewDialog = document.querySelector('#review-dialog')
+function startReview() {
+  if (!bookmarks.length) return
+  const words = [...bookmarks]
+  for (let i = words.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    const word = words[i]
+    words[i] = words[j]
+    words[j] = word
+  }
+  review = { words, index: 0, remembered: 0, retry: [], revealed: false }
+  renderReview()
+  if (!reviewDialog.open) reviewDialog.showModal()
+  reviewDialog.querySelector('[data-action="review-reveal"]').focus()
+}
+
+function renderReview() {
+  const { words, index, remembered, retry, revealed } = review
+  const word = words[index]
+  reviewDialog.innerHTML = `<div class="modal-heading"><div><h2>Ôn từ vựng</h2><p>${word ? `Thẻ ${index + 1} / ${words.length}` : 'Đã hoàn thành lượt ôn'}</p></div>${iconButton('Đóng', 'x', 'close')}</div>
+    ${word ? `<div class="review-face"><strong lang="zh">${esc(word.text)}</strong>
+      ${revealed ? `<div class="word-pronunciation">${esc(word.pinyin)}${iconButton('Nghe từ', 'volume-2', 'review-speak', 'icon-button sound-button')}</div>
+        <div class="review-meaning">${esc(word.local?.[1].join(' · ') || word.english?.join(' · ') || 'Mở sổ từ để tra nghĩa của từ này.')}</div>` : '<p class="hint">Đọc từ và tự nhớ nghĩa trước khi lật thẻ.</p>'}</div>
+      <div class="modal-actions">${revealed
+        ? button('Cần ôn lại', 'rotate-ccw', 'review-again', 'secondary') + button('Đã nhớ', 'check', 'review-remembered', 'primary')
+        : button('Lật thẻ', 'eye', 'review-reveal', 'primary')}</div>`
+      : `<p class="review-result">Đã nhớ <strong>${remembered}</strong> từ · Cần ôn lại <strong>${retry.length}</strong> từ</p>
+        <div class="modal-actions">${retry.length ? button('Ôn lại từ chưa nhớ', 'rotate-ccw', 'review-retry', 'primary') : button('Xong', 'check', 'close', 'primary')}</div>`}`
+}
+
+function rateReview(remembered) {
+  if (remembered) review.remembered++
+  else review.retry.push(review.words[review.index])
+  review.index++
+  review.revealed = false
+  renderReview()
+  reviewDialog.querySelector('[data-action="review-reveal"], .modal-actions button')?.focus()
+}
+
+const actions = {
+  study: () => navigate('study'), library: () => navigate('library'), saved: () => navigate('saved'),
+  menu: () => document.querySelector('.mobile-menu').setAttribute('aria-expanded', String(app.classList.toggle('nav-open'))),
+  help: () => document.querySelector('#help-dialog').showModal(),
+  import: openImport, close: element => element.closest('dialog').close(),
+  'mode-manual': () => setImportTab('manual'), 'mode-youtube': () => setImportTab('youtube'), 'mode-audio': () => setImportTab('audio'), 'youtube-connect': connect, transcribe,
+  prev: () => changeLine(index - 1, 'prev'), next: () => changeLine(index + 1, 'next'),
+  jump: element => changeLine(Number(element.dataset.index), 'jump'),
+  'open-lesson': element => selectLesson([sample, ...lessons][Number(element.dataset.index)]),
+  word: element => {
+    wordIndex = Number(element.dataset.index)
+    document.querySelectorAll('.token').forEach(button => button.setAttribute('aria-pressed', String(button === element)))
+    renderWord()
+  },
+  'saved-word': element => {
+    activeWord = bookmarks[Number(element.dataset.index)]
+    updateSavedList()
+    main.querySelector(`[data-action="saved-word"][data-index="${element.dataset.index}"]`)?.focus()
+    paintWord()
+  },
+  'toggle-pinyin': () => { showPinyin = !showPinyin; persist(); renderLine(); main.querySelector('[data-action="toggle-pinyin"]')?.focus() },
+  'toggle-translation': () => { showTranslation = !showTranslation; persist(); renderLine(); main.querySelector('[data-action="toggle-translation"]')?.focus() },
+  done: () => {
+    const done = status().done
+    const mark = done.indexOf(index)
+    if (mark >= 0) done.splice(mark, 1)
+    else done.push(index)
+    persist()
+    renderLine()
+    main.querySelector('[data-action="done"]')?.focus()
+    if (done.length === lesson.lines.length) toast('Cậu đã học hết các câu trong bài này.')
+  },
+  'speak-line': () => speak(lesson.lines[index].text), 'speak-word': () => speak(activeWord.text),
+  video: () => playVideo(), 'media-line': playMediaLine,
+  meaning: () => { panelTab = 'meaning'; paintWord(); main.querySelector('[data-action="meaning"]')?.focus() },
+  writing: () => { panelTab = 'writing'; paintWord(); main.querySelector('[data-action="writing"]')?.focus() },
+  animate: () => strokeWriters.forEach(writer => { writer.cancelQuiz(); writer.animateCharacter() }),
+  quiz: () => {
+    let completed = 0
+    strokeWriters.forEach(writer => writer.quiz({ onComplete: () => { if (++completed === strokeWriters.length) toast('Đã viết xong các chữ.') } }))
+  },
+  bookmark: toggleBookmark, export: downloadWords, analyze,
+  review: startReview,
+  'review-reveal': () => { review.revealed = true; renderReview(); reviewDialog.querySelector('[data-action="review-again"]').focus() },
+  'review-speak': () => speak(review.words[review.index].text),
+  'review-again': () => rateReview(false), 'review-remembered': () => rateReview(true),
+  'review-retry': () => {
+    review = { words: review.retry, index: 0, remembered: 0, retry: [], revealed: false }
+    renderReview()
+    reviewDialog.querySelector('[data-action="review-reveal"]').focus()
+  },
+}
+
+app.addEventListener('click', event => {
+  const target = event.target.closest('[data-action]')
+  if (!target || target.disabled || !actions[target.dataset.action]) return
+  event.preventDefault()
+  actions[target.dataset.action](target)
+})
+app.addEventListener('input', event => { if (event.target.id === 'saved-search') updateSavedList() })
+document.addEventListener('keydown', event => {
+  if (screen !== 'study' || document.querySelector('dialog[open]') || event.altKey || event.ctrlKey || event.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) || event.target.isContentEditable) return
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault()
+    changeLine(index + (event.key === 'ArrowLeft' ? -1 : 1))
+  }
+})
+window.speechSynthesis?.getVoices()
+navigate('study')
+try {
+  const response = await fetch('/api/config')
+  if (response.ok) config = await response.json()
+} catch { /* the local learning tools remain available */ }
+if (screen === 'study') renderGrammar()
+setImportTab(importTab)
+await oauthResult()

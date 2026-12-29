@@ -1,1 +1,52 @@
-# Tools.MusicStudyLanguage
+# Hán Ca
+
+Trang học tiếng Quan Thoại qua từng câu hát, với giao diện tiếng Việt.
+
+## Chạy trên máy
+
+Cần Node.js 22.13 trở lên và npm.
+
+```sh
+npm ci
+npm run dev
+```
+
+Mở [localhost:4173](http://localhost:4173). Bài mẫu **Ánh trăng bên sông** có sẵn. Cậu có thể nhập bài mới mà không cần tài khoản hoặc API key.
+
+```sh
+npm test
+npm run build
+npm start
+```
+
+## Cách học
+
+- Dán lời tiếng Trung, mỗi câu một dòng, hoặc mở file TXT, SRT hoặc VTT mã hóa UTF-8. Trang tách câu, hiển thị Hán tự và phiên âm pinyin. Dùng nút điều hướng hoặc phím ← / → để đổi câu.
+- Bấm một từ để xem cách đọc, nghĩa tiếng Việt nếu có, các mục từ CC-CEDICT tiếng Anh và thứ tự nét. **Tập viết** kiểm tra theo từng nét. Tính năng đọc to dùng giọng Quan Thoại sẵn có trên thiết bị.
+- Ẩn pinyin hoặc bản dịch để tự kiểm tra. Đánh dấu câu đã học, ôn từ đã lưu bằng thẻ lật và xuất từ vựng ra CSV.
+- Nhập SRT/VTT cùng tệp âm thanh của cậu hoặc gắn một video YouTube để phát lại đoạn tương ứng với mốc của câu hát. Độ chính xác của đoạn YouTube phụ thuộc vào trình phát nhúng. Video phải cho phép phát nhúng.
+- Bài học, tiến độ, kết quả phân tích và sổ từ lưu trên trình duyệt hiện tại. Tệp âm thanh lưu trong IndexedDB. Giới hạn mỗi bài là 400 câu và mỗi tệp âm thanh là 24 MB.
+
+## Tùy chọn dịch, phân tích và nhận dạng lời
+
+Sao chép `.env.example` thành `.env`, đặt `OPENAI_API_KEY` rồi khởi động lại máy chủ.
+
+- **Dịch và phân tích chi tiết** gửi câu đang học để dịch tiếng Việt và giải thích ngữ pháp, từ loại và nghĩa trong ngữ cảnh. Khi chưa cấu hình, bài mẫu vẫn có bản dịch và giải thích biên soạn sẵn, còn bài nhập có các gợi ý mẫu câu và từ điển tiếng Anh.
+- **Nhận dạng lời tự động** gửi tệp âm thanh cậu chọn tới OpenAI sau khi cậu xác nhận. Cậu có thể sửa phần lời thu được trước khi tạo bài. Bản nhận dạng là văn bản, còn SRT/VTT cung cấp mốc để phát theo câu.
+- Máy chủ mặc định chỉ lắng nghe cục bộ. Nếu mở máy chủ có API key ra Internet, hãy đặt sau cổng xác thực để quản lý người dùng và chi phí.
+
+[OpenAI Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) · [OpenAI Speech-to-Text](https://developers.openai.com/api/docs/guides/speech-to-text)
+
+## Nhập phụ đề từ YouTube
+
+1. Bật **YouTube Data API v3** trong Google Cloud, rồi tạo OAuth client loại **Web application**.
+2. Thêm `http://localhost:4173/api/youtube/callback` vào danh sách redirect URI. Nếu dùng cổng hoặc host khác, đặt `GOOGLE_REDIRECT_URI` khớp với địa chỉ đang mở trang. Thêm tài khoản Google vào danh sách người dùng thử nếu ứng dụng OAuth đang ở chế độ thử nghiệm.
+3. Điền `GOOGLE_CLIENT_ID` và `GOOGLE_CLIENT_SECRET` trong `.env` rồi khởi động lại.
+4. Chọn **Nhập bài hát → Link YouTube**, dán link rồi kết nối bằng tài khoản có quyền chỉnh sửa phụ đề của video. Trang tìm bản phụ đề tiếng Trung có sẵn. Với những video khác, cậu có thể dán phần lời mình có hoặc mở file phụ đề và dùng link để phát video.
+
+[YouTube Data API · tải phụ đề](https://developers.google.com/youtube/v3/docs/captions/download) · [Google OAuth cho ứng dụng web](https://developers.google.com/identity/protocols/oauth2/web-server)
+
+## Nguồn dữ liệu
+
+- `data/cedict.txt.gz` là bản tải CC-CEDICT chưa sửa đổi, được phân phối theo giấy phép [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). [Dự án CC-CEDICT](https://cc-cedict.org/wiki/) · [Bản tải MDBG](https://www.mdbg.net/chinese/dictionary?page=cc-cedict)
+- Dữ liệu thứ tự nét dùng gói [Hanzi Writer Data](https://github.com/chanind/hanzi-writer-data) từ [Make Me a Hanzi](https://github.com/skishore/makemeahanzi).
