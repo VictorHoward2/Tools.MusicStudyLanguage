@@ -83,6 +83,34 @@ const stamp = '(?:\\d{1,3}:)?\\d{2}:\\d{2}[.,]\\d{3}'
 const timing = new RegExp(`^(${stamp})\\s+-->\\s+(${stamp})(?:\\s|$)`)
 const seconds = stamp => stamp.replace(',', '.').split(':').reduce((total, part) => total * 60 + Number(part), 0)
 
+const transcriptTime = /^(\d{1,3}:[0-5]\d(?::[0-5]\d)?)(?=\s|\p{Script=Han}|$)/u
+const lrcTime = /\[(\d{1,3}:[0-5]\d(?:[.,]\d{1,3})?)\]/g
+
+function parseTimestampedLyrics(text) {
+  const cues = new Map()
+  let active = []
+  for (const row of text.split('\n')) {
+    const line = row.trim()
+    const lrc = line.match(/^(?:\[\d{1,3}:[0-5]\d(?:[.,]\d{1,3})?\])+/)
+    const transcript = line.match(transcriptTime)
+    let content = line
+    if (lrc || transcript) {
+      const marks = lrc ? [...lrc[0].matchAll(lrcTime)].map(match => match[1]) : [transcript[1]]
+      active = marks.map(seconds)
+      for (const time of active) if (!cues.has(time)) cues.set(time, new Set())
+      content = line.slice((lrc || transcript)[0].length).trim()
+    } else if (/^\[[a-z]+:/i.test(line)) {
+      continue
+    }
+    if (hasHan(content)) for (const time of active) cues.get(time).add(content)
+  }
+  if (!cues.size) return null
+  const ordered = [...cues].sort(([a], [b]) => a - b)
+  return ordered.flatMap(([start, parts], i) => parts.size
+    ? [{ text: [...parts].join(' '), start, end: ordered[i + 1]?.[0] ?? start + 5 }]
+    : [])
+}
+
 export function parseLyrics(input, captionsOnly = false) {
   const text = input.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim()
   const blocks = text.split(/\n[\t ]*\n/)
@@ -97,7 +125,10 @@ export function parseLyrics(input, captionsOnly = false) {
     return hasHan(part) && seconds(end) > seconds(start) ? [{ text: part, start: seconds(start), end: seconds(end) }] : []
   })
   if (captionsOnly || /^(WEBVTT\b)/.test(text) || text.split('\n').some(row => timing.test(row.trim()))) return captions.sort((a, b) => a.start - b.start)
-  return text.split(/\n|(?<=[。！？!?；])\s*/u).map(text => text.trim()).filter(hasHan).map(text => ({ text }))
+  return parseTimestampedLyrics(text) ?? text.split('\n')
+    .filter(row => !/^\s*\[(?:ar|ti|al|by|offset|length|re|ve|au):/i.test(row))
+    .flatMap(row => row.split(/(?<=[。！？!?；])\s*/u))
+    .map(text => text.trim()).filter(hasHan).map(text => ({ text }))
 }
 
 export function timeLabel(seconds) {

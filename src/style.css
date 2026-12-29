@@ -212,6 +212,11 @@ dialog::backdrop { background: #142d27a0; }
 .field input, .field textarea { width: 100%; min-width: 0; border: 1px solid #dce6dc; border-radius: 7px; padding: 9px; color: #274e41; background: #fff; font-size: 12px; font-weight: 400; }
 .field input:placeholder-shown, .field textarea:placeholder-shown { color: #64766d; }
 .field textarea { resize: vertical; min-height: 70px; }
+.youtube-fallback { display: grid; justify-items: start; gap: 6px; margin-top: 10px; padding: 10px 12px; border: 1px solid #dce7da; border-radius: 8px; background: #f4f8ef; }
+.youtube-fallback h3 { color: #31584a; font-size: 12px; }
+.youtube-fallback p { color: #4b695a; font-size: 11px; line-height: 1.55; }
+.youtube-fallback a { min-height: 32px; padding-block: 6px; text-decoration: none; }
+.youtube-fallback code { font-size: 11px; }
 .file-field { position: relative; display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; padding: 7px 9px; color: #3b6453; border: 1px dashed #aac5b5; border-radius: 7px; font-size: 11px; cursor: pointer; overflow-wrap: anywhere; }
 .file-field:focus-within { outline: 2px solid #478b72; outline-offset: 3px; }
 .file-field input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }

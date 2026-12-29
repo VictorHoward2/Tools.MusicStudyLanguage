@@ -35,7 +35,7 @@ Trên VPS, Google OAuth dùng redirect URI `https://msl.svg-2m.com/api/youtube/c
 
 ## Cách học
 
-- Dán lời tiếng Trung, mỗi câu một dòng, hoặc mở file TXT, SRT hoặc VTT mã hóa UTF-8. Trang tách câu, hiển thị Hán tự và phiên âm pinyin. Dùng nút điều hướng hoặc phím ← / → để đổi câu.
+- Dán lời tiếng Trung, mỗi câu một dòng, hoặc mở tệp TXT, SRT, VTT hay LRC mã hóa UTF-8. Trang tách câu, hiển thị Hán tự và phiên âm pinyin. Dùng nút điều hướng hoặc phím ← / → để đổi câu.
 - Bấm một từ để xem cách đọc, nghĩa tiếng Việt nếu có, các mục từ CC-CEDICT tiếng Anh và thứ tự nét. **Tập viết** kiểm tra theo từng nét. Tính năng đọc to dùng giọng Quan Thoại sẵn có trên thiết bị.
 - Ẩn pinyin hoặc bản dịch để tự kiểm tra. Trong **Ôn tập**, lật thẻ từ đã lưu hoặc câu đã học để xem đáp án. Những thẻ được đánh dấu **Cần ôn lại** vẫn xuất hiện ở lượt sau. Có thể xuất sổ từ ra CSV.
 - Nhập SRT/VTT cùng tệp âm thanh của cậu hoặc gắn một video YouTube để phát lại đoạn tương ứng với mốc của câu hát. Độ chính xác của đoạn YouTube phụ thuộc vào trình phát nhúng. Video phải cho phép phát nhúng.
@@ -56,9 +56,11 @@ Sao chép `.env.example` thành `.env`, đặt `OPENAI_API_KEY` rồi khởi đ�
 1. Bật **YouTube Data API v3** trong Google Cloud, rồi tạo OAuth client loại **Web application**.
 2. Thêm `http://localhost:4173/api/youtube/callback` vào danh sách redirect URI. Nếu dùng cổng hoặc host khác, đặt `GOOGLE_REDIRECT_URI` khớp với địa chỉ đang mở trang. Thêm tài khoản Google vào danh sách người dùng thử nếu ứng dụng OAuth đang ở chế độ thử nghiệm.
 3. Điền `GOOGLE_CLIENT_ID` và `GOOGLE_CLIENT_SECRET` trong `.env` rồi khởi động lại.
-4. Chọn **Nhập bài hát → Link YouTube**, dán link rồi kết nối bằng tài khoản có quyền chỉnh sửa phụ đề của video. Trang tìm bản phụ đề tiếng Trung có sẵn. Với những video khác, cậu có thể dán phần lời mình có hoặc mở file phụ đề và dùng link để phát video.
+4. Chọn **Nhập bài hát → Link YouTube**, dán link rồi kết nối bằng tài khoản có quyền chỉnh sửa phụ đề của video. Trang tìm bản phụ đề tiếng Trung có sẵn.
 
-[YouTube Data API · tải phụ đề](https://developers.google.com/youtube/v3/docs/captions/download) · [Google OAuth cho ứng dụng web](https://developers.google.com/identity/protocols/oauth2/web-server)
+Nếu không dùng tính năng lấy tự động, dán link rồi bấm **Mở video để xem bản chép lời**. Trong mô tả YouTube, chọn **Hiện bản chép lời** nếu có, chọn phụ đề tiếng Trung rồi dán vào Hán Ca. Giữ mốc thời gian để phát theo đoạn. Cậu cũng có thể dán lời có sẵn, tự thêm mốc theo kiểu `0:15 Câu hát`, hoặc nhập tệp phụ đề. Với nội dung chỉ có mốc bắt đầu, Hán Ca lấy mốc kế tiếp làm điểm dừng và dùng 5 giây cho dòng cuối.
+
+[YouTube Help · xem bản chép lời](https://support.google.com/youtube/answer/15930243) · [YouTube Data API · tải phụ đề](https://developers.google.com/youtube/v3/docs/captions/download) · [Google OAuth cho ứng dụng web](https://developers.google.com/identity/protocols/oauth2/web-server)
 
 ## Nguồn dữ liệu
 

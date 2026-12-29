@@ -108,13 +108,19 @@ app.innerHTML = `
       <div id="youtube-fields" hidden>
         <label class="field">Link YouTube<input name="url" type="text" inputmode="url" autocomplete="off" placeholder="https://www.youtube.com/watch?v=…"></label>
         <p class="hint" id="youtube-hint"></p>
+        <div class="youtube-fallback">
+          <h3>Dùng bản chép lời hoặc lời cậu có sẵn</h3>
+          <p>Mở phần mô tả video rồi chọn <strong>Hiện bản chép lời</strong> nếu có. Chọn tiếng Trung và dán nội dung vào ô bên dưới. Cậu có thể giữ mốc như <code>0:15</code> để nghe lại từng đoạn.</p>
+          <p>Nếu video không có bản chép lời tiếng Trung, hãy dán lời cậu có sẵn hoặc chọn tệp TXT, SRT, VTT hay LRC.</p>
+          <a id="youtube-transcript-link" class="secondary" target="_blank" rel="noopener noreferrer" hidden>${icon('arrow-up-right')}<span>Mở video để xem bản chép lời</span></a>
+        </div>
         <div id="youtube-permission">
           <label class="consent"><input type="checkbox" name="permission"> Mình có quyền nhập lời hoặc phụ đề từ video này.</label>
           ${button('Kết nối YouTube để lấy phụ đề', 'download', 'youtube-connect', 'secondary')}
         </div>
       </div>
       <label class="field">Lời tiếng Trung hoặc phụ đề<textarea name="lyrics" maxlength="100000" rows="5" placeholder="Dán lời ở đây, mỗi câu trên một dòng…"></textarea></label>
-      <label class="file-field">${icon('upload')} <span id="file-label">Chọn file TXT, SRT hoặc VTT</span><input name="file" type="file" accept=".txt,.srt,.vtt,text/plain,text/vtt"></label>
+      <label class="file-field">${icon('upload')} <span id="file-label">Chọn tệp TXT, SRT, VTT hoặc LRC</span><input name="file" type="file" accept=".txt,.srt,.vtt,.lrc,text/plain,text/vtt"></label>
       <p class="form-error" id="import-error" role="alert" hidden></p>
       <div class="modal-actions">${button('Hủy', '', 'close', 'secondary')}<button class="primary" type="submit">${icon('arrow-right')}<span>Bắt đầu học</span></button></div>
     </form>
@@ -122,7 +128,7 @@ app.innerHTML = `
   <dialog id="help-dialog">
     <div class="modal-heading"><div><h2>Cách học với Hán Ca</h2><p>Đi theo nhịp của riêng cậu.</p></div>${iconButton('Đóng', 'x', 'close')}</div>
     <ol class="help-steps">
-      <li><strong>Nhập nội dung.</strong> Dán lời, mở file TXT/SRT/VTT, ghép lời với tệp âm thanh hoặc nhập phụ đề từ video YouTube mà cậu có quyền chỉnh sửa.</li>
+      <li><strong>Nhập nội dung.</strong> Dán lời, mở tệp TXT/SRT/VTT/LRC, ghép lời với tệp âm thanh hoặc dán bản chép lời tiếng Trung từ YouTube.</li>
       <li><strong>Đọc từng câu.</strong> Bấm từ tiếng Trung để tra nghĩa, nghe phát âm hoặc xem thứ tự nét.</li>
       <li><strong>Tự kiểm tra.</strong> Ẩn pinyin rồi đọc thành tiếng. Sau khi xem nghĩa và cấu trúc câu, đánh dấu câu đã học.</li>
       <li><strong>Ôn tập.</strong> Mở mục Ôn tập để lật thẻ từ đã lưu hoặc câu đã học. Các mục đánh dấu cần ôn lại được lưu trên trình duyệt này.</li>
@@ -470,11 +476,20 @@ function setImportTab(tab) {
   document.querySelector('#youtube-permission').hidden = !config.youtube
   document.querySelector('#youtube-hint').textContent = config.youtube
     ? 'Tự động nhập phụ đề tiếng Trung nếu tài khoản Google có quyền chỉnh sửa phụ đề của video.'
-    : 'Tự động nhập cần kết nối Google được cấu hình trên máy chủ. Cậu vẫn có thể gắn video và dán lời hoặc chọn file phụ đề.'
+    : 'Link dùng để phát video. Bản này chưa bật lấy phụ đề tự động.'
   for (const option of importForm.querySelectorAll('.mode')) option.setAttribute('aria-pressed', String(option.dataset.action === `mode-${tab}`))
   field('url').required = tab === 'youtube'
   field('audio').required = tab === 'audio'
+  updateYouTubeLink()
   if (!transcription) importError('')
+}
+
+function updateYouTubeLink() {
+  const video = parseYouTube(field('url').value)
+  const link = document.querySelector('#youtube-transcript-link')
+  link.hidden = !video
+  if (video) link.href = `https://www.youtube.com/watch?v=${video}`
+  else link.removeAttribute('href')
 }
 function importError(message) {
   const box = document.querySelector('#import-error')
@@ -504,7 +519,7 @@ async function addLesson(lines, video, title, file) {
   const saved = selectLesson(item)
   importDialog.close()
   importForm.reset()
-  document.querySelector('#file-label').textContent = 'Chọn file TXT, SRT hoặc VTT'
+  document.querySelector('#file-label').textContent = 'Chọn tệp TXT, SRT, VTT hoặc LRC'
   if (saved) toast('Đã thêm bài hát vào thư viện.')
   return true
 }
@@ -513,10 +528,23 @@ importForm.addEventListener('submit', event => {
   event.preventDefault()
   const video = importTab === 'youtube' ? parseYouTube(field('url').value) : null
   if (importTab === 'youtube' && !video) return importError('Link YouTube chưa hợp lệ.')
+  const lyrics = field('lyrics').value
+  if (video && !lyrics.trim()) {
+    importError('Đã nhận link YouTube. Hãy dán bản chép lời tiếng Trung hoặc chọn tệp lời để tạo bài học.')
+    return
+  }
+  const lines = parseLyrics(lyrics)
+  if (video && !lines.length) {
+    importError('Phần lời vừa nhập chưa có câu tiếng Trung đọc được. Hãy chọn phụ đề tiếng Trung hoặc kiểm tra lại tệp.')
+    return
+  }
   const audio = importTab === 'audio' ? field('audio').files[0] : null
   if (audio && (!audioFormat(audio) || !audio.size || audio.size > audioLimit)) return importError('Hãy chọn tệp âm thanh đúng định dạng, tối đa 24 MB.')
-  addLesson(parseLyrics(field('lyrics').value), video, field('title').value, audio)
+  addLesson(lines, video, field('title').value, audio)
 })
+
+field('url').addEventListener('input', () => { updateYouTubeLink(); importError('') })
+field('lyrics').addEventListener('input', () => importError(''))
 
 async function transcribe() {
   if (transcription || !config.ai) return
