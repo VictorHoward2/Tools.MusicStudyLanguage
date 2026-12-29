@@ -5,6 +5,7 @@ import { gunzipSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { accountRoutes } from './accounts.js'
+import { localSpeech } from './local-speech.js'
 
 try { process.loadEnvFile() } catch (error) { if (error.code !== 'ENOENT') throw error }
 
@@ -33,6 +34,7 @@ const require = createRequire(import.meta.url)
 app.disable('x-powered-by')
 const publicOrigin = process.env.MSL_PUBLIC_ORIGIN
 if (publicOrigin) app.set('trust proxy', 'loopback')
+const speech = localSpeech({ python: process.env.MSL_SPEECH_PYTHON, model: process.env.MSL_SPEECH_MODEL, publicOrigin })
 app.use('/api/account', accountRoutes({
   publicOrigin,
   dbPath: process.env.MSL_DATABASE_PATH || fileURLToPath(new URL('./.local/accounts.sqlite', import.meta.url)),
@@ -56,7 +58,8 @@ for (const row of rawDictionary.split('\n')) {
   }
 }
 
-app.get('/api/config', (_req, res) => res.json({ youtube, ai }))
+app.use('/api/speech', speech.router)
+app.get('/api/config', (_req, res) => res.json({ youtube, ai, localSpeech: speech.enabled }))
 app.get('/api/dictionary', (req, res) => {
   const word = typeof req.query.word === 'string' ? req.query.word : ''
   res.json(Array.from(word).length <= 40 ? (dictionary.get(word) ?? []).slice(0, 20) : [])

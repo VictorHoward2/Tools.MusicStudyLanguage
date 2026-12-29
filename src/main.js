@@ -8,6 +8,7 @@ import { sample, hasHan, tokensFor, grammarFor, parseLyrics, parseYouTube, timeL
 import { audioFormat, audioLimit, loadAudio, saveAudio } from './audio.js'
 import { accountRequest, includeGuestData, profileFromState, startProfileSync, stateFromProfile } from './account.js'
 import { pronunciationMatch } from './pronunciation.js'
+import { canRecord, recordLocally, segmentsToVtt, transcribeLocally } from './local-speech.js'
 import './style.css'
 
 const icons = import.meta.glob('/node_modules/lucide-static/icons/{audio-lines,music-2,library-big,book-open,bookmark,circle-help,chevron-right,arrow-up-right,headphones,plus,volume-2,arrow-left,arrow-right,pen-line,sparkles,upload,link-2,x,check,play,rotate-ccw,languages,list,align-left,type,download,search,eye,eye-off,menu,user-round,log-out,mic,square}.svg', { eager: true, query: '?raw', import: 'default' })
@@ -32,7 +33,7 @@ let wordIndex = 0
 let panelTab = 'meaning'
 let screen = 'study'
 let importTab = 'manual'
-let config = { youtube: false, ai: false }
+let config = { youtube: false, ai: false, localSpeech: null }
 let lookupVersion = 0
 let activeWord
 let lookup = new Map()
@@ -115,7 +116,7 @@ app.innerHTML = `
         <label class="field">Tệp âm thanh<input name="audio" type="file" accept=".mp3,.wav,.m4a,.flac,.ogg,.webm,.mp4"></label>
         <p class="hint" id="audio-hint"></p>
         <div id="audio-transcription" hidden>
-          <label class="consent"><input type="checkbox" name="audioPermission"> Mình đồng ý gửi tệp này tới OpenAI để nhận dạng lời.</label>
+          <label class="consent" id="audio-cloud-consent"><input type="checkbox" name="audioPermission"> Mình đồng ý gửi tệp này tới OpenAI để nhận dạng lời.</label>
           ${button('Nhận dạng tệp với OpenAI', 'sparkles', 'transcribe', 'secondary')}
         </div>
       </div>
@@ -589,15 +590,18 @@ function speak(text) {
 }
 
 function openPronunciation(text, word) {
+  if (config.localSpeech === null) return toast('Chưa xác định được dịch vụ nhận dạng. Hãy thử tải lại trang.')
   practiceTarget = text
+  const useLocal = config.localSpeech
+  const supported = useLocal ? canRecord : SpeechRecognition
   pronunciationDialog.innerHTML = `
     <div class="modal-heading"><div><h2 id="pronunciation-title">Luyện phát âm ${word ? 'từ' : 'câu'}</h2><p>Nghe mẫu rồi đọc thành tiếng.</p></div>${iconButton('Đóng', 'x', 'close')}</div>
     <div class="review-face review-sentence"><strong lang="zh">${esc(text)}</strong>
     ${button('Nghe mẫu', 'volume-2', 'practice-sample', 'secondary')}</div>
-    <p class="hint">Điểm dựa trên âm tiết của lời trình duyệt nhận dạng. Trình duyệt có thể gửi âm thanh tới dịch vụ nhận dạng.</p>
-    <p class="hint" id="pronunciation-status" role="status">${SpeechRecognition ? '' : 'Trình duyệt này chưa hỗ trợ chấm qua nhận dạng giọng nói.'}</p>
+    <p class="hint">${useLocal ? 'Âm thanh được nhận dạng bằng Whisper Tiny trên VPS Hán Ca. Điểm dựa trên từ và âm tiết được nhận dạng.' : 'Điểm dựa trên âm tiết của lời trình duyệt nhận dạng. Trình duyệt có thể gửi âm thanh tới dịch vụ nhận dạng.'}</p>
+    <p class="hint" id="pronunciation-status" role="status">${supported ? '' : 'Trình duyệt này chưa hỗ trợ nhận dạng giọng nói.'}</p>
     <div id="pronunciation-result" aria-live="polite"></div>
-    <div class="modal-actions">${button('Bắt đầu nói', 'mic', 'practice-listen', 'primary', SpeechRecognition ? '' : 'disabled')}</div>`
+    <div class="modal-actions">${button('Bắt đầu nói', 'mic', 'practice-listen', 'primary', supported ? '' : 'disabled')}</div>`
   pronunciationDialog.showModal()
 }
 
@@ -613,54 +617,65 @@ function listenForPronunciation() {
   const status = document.querySelector('#pronunciation-status')
   const result = document.querySelector('#pronunciation-result')
   const sampleButton = pronunciationDialog.querySelector('[data-action="practice-sample"]')
-  const instance = new SpeechRecognition()
-  speakingAttempt = instance
-  instance.lang = 'zh-CN'
-  instance.continuous = false
-  instance.interimResults = false
   control.querySelector('span').textContent = 'Dừng và chấm'
   sampleButton.disabled = true
   status.textContent = 'Đang mở micro…'
   result.replaceChildren()
-  const finish = () => {
-    if (speakingAttempt !== instance) return
+  const finish = attempt => {
+    if (speakingAttempt !== attempt) return
     speakingAttempt = undefined
     control.disabled = false
     sampleButton.disabled = false
     control.querySelector('span').textContent = 'Thử lại'
     if (status.textContent.includes('Đang')) status.textContent = 'Chưa nhận được lời tiếng Trung. Hãy thử lại.'
   }
-  instance.onstart = () => { status.textContent = 'Đang nghe…' }
-  instance.onresult = event => {
-    const heard = event.results[event.resultIndex]?.[0]?.transcript?.slice(0, 1200) ?? ''
+  const showScore = heard => {
     const match = pronunciationMatch(target, heard)
     if (!match) { status.textContent = 'Chưa nhận được lời tiếng Trung. Hãy thử lại.'; return }
     status.textContent = ''
     result.innerHTML = `<div class="pronunciation-result">
       <strong>${match.score}% khớp âm tiết</strong>
-      <p>Trình duyệt nghe được ${han(heard)}</p>
+      <p>Máy nhận dạng nghe được ${han(heard)}</p>
       <p>Pinyin mẫu · ${esc(match.expected)}</p>
       <p>Pinyin nhận dạng · ${esc(match.actual)}</p>
       ${match.score === 100 && !match.exactText ? '<p>Âm tiết khớp, chữ được nhận dạng khác với mẫu.</p>' : ''}
     </div>`
   }
+  if (config.localSpeech && canRecord) {
+    const attempt = recordLocally('practice', 15_000, {
+      onRecord: () => { status.textContent = 'Đang thu âm…' },
+      onProcess: () => { control.disabled = true; status.textContent = 'Whisper Tiny đang xử lý…' },
+      onResult: data => showScore(data.text.slice(0, 1200)),
+      onError: message => { status.textContent = message },
+      onDone: () => finish(attempt),
+    })
+    speakingAttempt = attempt
+    return
+  }
+  const instance = new SpeechRecognition()
+  speakingAttempt = instance
+  instance.lang = 'zh-CN'
+  instance.continuous = false
+  instance.interimResults = false
+  instance.onstart = () => { status.textContent = 'Đang nghe…' }
+  instance.onresult = event => showScore(event.results[event.resultIndex]?.[0]?.transcript?.slice(0, 1200) ?? '')
   instance.onerror = event => {
     status.textContent = {
       'not-allowed': 'Hãy cấp quyền dùng micro rồi thử lại.',
       'audio-capture': 'Trình duyệt chưa tìm thấy micro hoạt động.',
       network: 'Chưa kết nối được dịch vụ nhận dạng của trình duyệt.',
     }[event.error] ?? 'Chưa nhận được lời tiếng Trung. Hãy thử lại.'
-    finish()
+    finish(instance)
   }
-  instance.onend = finish
+  instance.onend = () => finish(instance)
   try { instance.start() }
-  catch { status.textContent = 'Không thể khởi động micro.'; finish() }
+  catch { status.textContent = 'Không thể khởi động micro.'; finish(instance) }
 }
 
 pronunciationDialog.addEventListener('close', () => {
   const instance = speakingAttempt
   if (!instance) return
-  try { instance.abort() } finally { instance.onend() }
+  try { instance.abort() } finally { instance.onend?.() }
 })
 
 function playVideo(line) {
@@ -714,8 +729,12 @@ function setImportTab(tab) {
   importTab = tab
   document.querySelector('#youtube-fields').hidden = tab !== 'youtube'
   document.querySelector('#audio-fields').hidden = tab !== 'audio'
-  document.querySelector('#audio-transcription').hidden = !config.ai
-  document.querySelector('#audio-hint').textContent = config.ai
+  document.querySelector('#audio-transcription').hidden = !config.localSpeech && !config.ai
+  document.querySelector('#audio-cloud-consent').hidden = config.localSpeech
+  document.querySelector('[data-action="transcribe"] span').textContent = config.localSpeech ? 'Nhận dạng tệp với Whisper Tiny' : 'Nhận dạng tệp với OpenAI'
+  document.querySelector('#audio-hint').textContent = config.localSpeech
+    ? 'Tối đa 24 MB và 6 phút. Whisper Tiny xử lý tệp trên VPS Hán Ca và tạo phụ đề có mốc. Cậu có thể sửa phần lời trước khi học.'
+    : config.ai
     ? 'Tối đa 24 MB. Cậu có thể nhập phụ đề có mốc thời gian, dán lời hoặc dùng OpenAI để nhận dạng lời. Hãy nghe lại và sửa bản nhận dạng trước khi học.'
     : 'Tối đa 24 MB. Ghép tệp với lời đã có hoặc phụ đề SRT/VTT. Nhận dạng tự động cần cấu hình OpenAI.'
   document.querySelector('#youtube-permission').hidden = !config.youtube
@@ -744,12 +763,24 @@ function importError(message) {
 function openImport() {
   importError('')
   setImportTab(importTab)
-  document.querySelector('#local-speech-choice').hidden = typeof SpeechRecognition?.available !== 'function' || typeof SpeechRecognition?.install !== 'function'
-  if (!SpeechRecognition) {
-    document.querySelector('[data-action="microphone"]').disabled = true
-    document.querySelector('#microphone-status').textContent = 'Trình duyệt này chưa hỗ trợ nhận dạng bằng micro. Cậu vẫn có thể dán lời hoặc nhập tệp.'
-  }
+  updateImportSpeech()
   if (!importDialog.open) importDialog.showModal()
+}
+
+function updateImportSpeech() {
+  const useLocal = config.localSpeech
+  const supported = useLocal ? canRecord : SpeechRecognition
+  field('dictationLocale').hidden = useLocal !== false
+  document.querySelector('#local-speech-choice').hidden = useLocal !== false || typeof SpeechRecognition?.available !== 'function' || typeof SpeechRecognition?.install !== 'function'
+  document.querySelector('[data-action="microphone"]').disabled = useLocal === null || !supported
+  let message = 'Chưa kết nối được dịch vụ nhận dạng. Cậu vẫn có thể dán lời.'
+  if (useLocal === true) message = canRecord
+    ? 'Thu tối đa khoảng 40 giây. Âm thanh được gửi tới VPS Hán Ca để Whisper Tiny nhận dạng.'
+    : 'Trình duyệt này chưa hỗ trợ thu âm. Cậu có thể dùng tệp âm thanh để nhận dạng.'
+  else if (useLocal === false) message = SpeechRecognition
+    ? 'Trình duyệt có thể gửi giọng nói tới dịch vụ nhận dạng của nó.'
+    : 'Trình duyệt này chưa hỗ trợ nhận dạng bằng micro. Cậu vẫn có thể dán lời hoặc nhập tệp.'
+  document.querySelector('#microphone-status').textContent = message
 }
 async function addLesson(lines, video, title, file) {
   if (!lines.length) { importError('Chưa tìm thấy câu nào có Hán tự. Hãy kiểm tra lại lời hoặc định dạng phụ đề.'); return false }
@@ -798,12 +829,12 @@ field('url').addEventListener('input', () => { updateYouTubeLink(); importError(
 field('lyrics').addEventListener('input', () => importError(''))
 
 async function transcribe() {
-  if (transcription || !config.ai) return
+  if (transcription || (!config.localSpeech && !config.ai)) return
   if (microphone) return importError('Hãy dừng micro trước khi nhận dạng tệp.')
   const file = field('audio').files[0]
   const format = audioFormat(file)
   if (!format || !file.size || file.size > audioLimit) return importError('Hãy chọn tệp âm thanh đúng định dạng, tối đa 24 MB.')
-  if (!field('audioPermission').checked) return importError('Hãy xác nhận gửi tệp để nhận dạng lời.')
+  if (!config.localSpeech && !field('audioPermission').checked) return importError('Hãy xác nhận gửi tệp để nhận dạng lời.')
   const button = importForm.querySelector('[data-action="transcribe"]')
   const label = button.querySelector('span')
   const controller = new AbortController()
@@ -812,24 +843,30 @@ async function transcribe() {
   label.textContent = 'Đang nhận dạng lời…'
   importError('')
   try {
-    const response = await fetch(`/api/transcribe?format=${format}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file, signal: controller.signal })
-    if (!response.ok) throw Error()
-    const { text } = await response.json()
+    let text
+    if (config.localSpeech) {
+      const result = await transcribeLocally(file, 'file', controller.signal)
+      text = segmentsToVtt(result.segments) ?? result.text
+    } else {
+      const response = await fetch(`/api/transcribe?format=${format}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file, signal: controller.signal })
+      if (!response.ok) throw Error()
+      const result = await response.json()
+      text = result.text
+    }
     if (!importDialog.open || importTab !== 'audio' || field('audio').files[0] !== file) return
     field('lyrics').value = text
     field('lyrics').focus()
     toast('Đã nhận dạng. Cậu có thể sửa phần lời trước khi học.')
-  } catch {
-    if (!controller.signal.aborted) importError('Chưa nhận dạng được lời tiếng Trung. Cậu có thể thử tệp khác hoặc nhập lời thủ công.')
+  } catch (error) {
+    if (!controller.signal.aborted) importError(config.localSpeech && error.message ? error.message : 'Chưa nhận dạng được lời tiếng Trung. Cậu có thể thử tệp khác hoặc nhập lời thủ công.')
   } finally {
     transcription = undefined
     button.disabled = false
-    label.textContent = 'Nhận dạng tệp với OpenAI'
+    label.textContent = config.localSpeech ? 'Nhận dạng tệp với Whisper Tiny' : 'Nhận dạng tệp với OpenAI'
   }
 }
 
 async function dictate() {
-  if (!SpeechRecognition) return
   if (transcription) return importError('Hãy đợi nhận dạng tệp xong trước khi bật micro.')
   const control = document.querySelector('[data-action="microphone"]')
   const message = document.querySelector('#microphone-status')
@@ -841,6 +878,37 @@ async function dictate() {
     microphone.stop()
     return
   }
+  if (config.localSpeech && canRecord) {
+    control.querySelector('span').textContent = 'Dừng micro'
+    control.setAttribute('aria-pressed', 'true')
+    locale.disabled = true
+    message.textContent = 'Đang mở micro…'
+    const attempt = recordLocally('dictation', 40_000, {
+      onRecord: () => { message.textContent = 'Đang thu âm tiếng Quan Thoại…' },
+      onProcess: () => { control.disabled = true; message.textContent = 'Whisper Tiny đang nhận dạng…' },
+      onResult: ({ text }) => {
+        if (!importDialog.open) return
+        const lyrics = field('lyrics')
+        const content = [lyrics.value.trimEnd(), text].filter(Boolean).join('\n')
+        if (content.length > 100_000) return importError('Phần lời đã đạt giới hạn. Hãy chia thành nhiều bài.')
+        lyrics.value = content
+        message.textContent = 'Đã thêm phần lời nhận dạng. Cậu có thể sửa trước khi học.'
+        importError('')
+      },
+      onError: error => { message.textContent = error },
+      onDone: () => {
+        if (microphone !== attempt) return
+        microphone = undefined
+        control.querySelector('span').textContent = 'Nhận dạng bằng micro'
+        control.setAttribute('aria-pressed', 'false')
+        control.disabled = false
+        locale.disabled = false
+      },
+    })
+    microphone = attempt
+    return
+  }
+  if (!SpeechRecognition) return
   const instance = new SpeechRecognition()
   microphone = instance
   instance.lang = locale.value
@@ -931,7 +999,7 @@ importDialog.addEventListener('close', () => {
   transcription?.abort()
   if (microphone) {
     const instance = microphone
-    try { instance.abort() } finally { instance.onend() }
+    try { instance.abort() } finally { instance.onend?.() }
   }
 })
 field('audio').addEventListener('change', () => {
@@ -1259,4 +1327,5 @@ try {
 } catch { /* the local learning tools remain available */ }
 if (screen === 'study') renderGrammar()
 setImportTab(importTab)
+if (!microphone) updateImportSpeech()
 await oauthResult()
