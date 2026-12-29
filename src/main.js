@@ -20,6 +20,7 @@ const savedState = readState()
 const lessons = Array.isArray(savedState.lessons) ? savedState.lessons : []
 const bookmarks = Array.isArray(savedState.bookmarks) ? savedState.bookmarks : []
 const progress = savedState.progress ?? {}
+const reviewQueue = savedState.reviewQueue ?? {}
 let lesson = lessons.find(item => item.id === savedState.active) ?? sample
 let index = Math.min(Math.max(progress[lesson.id]?.index || 0, 0), lesson.lines.length - 1)
 let showPinyin = savedState.showPinyin ?? true
@@ -45,7 +46,7 @@ const root = location.pathname
 
 function persist() {
   try {
-    localStorage.setItem(storageKey, JSON.stringify({ lessons, bookmarks, progress, active: lesson.id, showPinyin, showTranslation }))
+    localStorage.setItem(storageKey, JSON.stringify({ lessons, bookmarks, progress, reviewQueue, active: lesson.id, showPinyin, showTranslation }))
     return true
   } catch {
     toast('Không lưu được dữ liệu học trong trình duyệt này.')
@@ -72,6 +73,7 @@ app.innerHTML = `
     <nav aria-label="Điều hướng chính">
       ${button('Phòng học', 'book-open', 'study', 'nav-item')}
       ${button('Thư viện bài hát', 'library-big', 'library', 'nav-item')}
+      ${button('Ôn tập', 'rotate-ccw', 'review-hub', 'nav-item')}
       ${button('Từ đã lưu', 'bookmark', 'saved', 'nav-item')}
     </nav>
     <div class="sidebar-bottom">
@@ -123,11 +125,11 @@ app.innerHTML = `
       <li><strong>Nhập nội dung.</strong> Dán lời, mở file TXT/SRT/VTT, ghép lời với tệp âm thanh hoặc nhập phụ đề từ video YouTube mà cậu có quyền chỉnh sửa.</li>
       <li><strong>Đọc từng câu.</strong> Bấm từ tiếng Trung để tra nghĩa, nghe phát âm hoặc xem thứ tự nét.</li>
       <li><strong>Tự kiểm tra.</strong> Ẩn pinyin rồi đọc thành tiếng. Sau khi xem nghĩa và cấu trúc câu, đánh dấu câu đã học.</li>
-      <li><strong>Ôn từ.</strong> Lưu từ vào sổ và xuất CSV. Bài học và tiến độ được lưu trên trình duyệt này.</li>
+      <li><strong>Ôn tập.</strong> Mở mục Ôn tập để lật thẻ từ đã lưu hoặc câu đã học. Các mục đánh dấu cần ôn lại được lưu trên trình duyệt này.</li>
     </ol>
     <p class="hint">Dùng phím ← / → để chuyển câu. Phát âm cần giọng tiếng Trung của trình duyệt hoặc hệ điều hành.</p>
   </dialog>
-  <dialog id="review-dialog" aria-label="Ôn tập từ đã lưu"></dialog>
+  <dialog id="review-dialog" aria-labelledby="review-title"></dialog>
   <div id="toast" role="status" aria-live="polite"></div>`
 
 const main = document.querySelector('#main')
@@ -153,7 +155,7 @@ function navigate(view) {
   screen = view
   app.classList.remove('nav-open')
   document.querySelector('.mobile-menu').setAttribute('aria-expanded', 'false')
-  document.querySelector('#crumb').textContent = { study: 'Phòng học', library: 'Thư viện bài hát', saved: 'Từ đã lưu' }[view]
+  document.querySelector('#crumb').textContent = { study: 'Phòng học', library: 'Thư viện bài hát', saved: 'Từ đã lưu', 'review-hub': 'Ôn tập' }[view]
   for (const tab of app.querySelectorAll('.nav-item[data-action]')) {
     if (tab.dataset.action === view) tab.setAttribute('aria-current', 'page')
     else tab.removeAttribute('aria-current')
@@ -161,6 +163,7 @@ function navigate(view) {
   if (view === 'study') renderStudy()
   if (view === 'library') renderLibrary()
   if (view === 'saved') renderSaved()
+  if (view === 'review-hub') renderReviewHub()
 }
 
 function renderStudy() {
@@ -241,7 +244,10 @@ function renderGrammar() {
 function renderPlaylist() {
   const { done } = status()
   document.querySelector('#playlist-card').innerHTML = `
-    <div class="section-title"><span class="section-icon mint">${icon('list')}</span><div><h2>Danh sách câu hát</h2><p>${done.length} / ${lesson.lines.length} câu đã học</p></div></div>
+    <div class="playlist-heading">
+      <div class="section-title"><span class="section-icon mint">${icon('list')}</span><div><h2>Danh sách câu hát</h2><p>${done.length} / ${lesson.lines.length} câu đã học</p></div></div>
+      ${done.length ? button('Ôn câu đã học', 'rotate-ccw', 'review-current', 'secondary') : ''}
+    </div>
     <ol class="playlist">${lesson.lines.map((line, i) => `<li>
       <button type="button" data-action="jump" data-index="${i}" ${i === index ? 'aria-current="step"' : ''}>
         <span class="playlist-number">${done.includes(i) ? icon('check') : String(i + 1).padStart(2, '0')}</span>${han(line.text)}
@@ -628,7 +634,11 @@ function toggleBookmark() {
     bookmarks.unshift({ ...activeWord, ...(english?.length ? { english } : {}) })
     toast('Đã lưu từ vào sổ.')
   }
-  else { bookmarks.splice(savedIndex, 1); toast('Đã bỏ lưu từ.') }
+  else {
+    bookmarks.splice(savedIndex, 1)
+    delete reviewQueue[`word:${wordKey(activeWord)}`]
+    toast('Đã bỏ lưu từ.')
+  }
   persist()
   if (screen === 'saved') {
     activeWord = bookmarks[Math.min(savedIndex, bookmarks.length - 1)]
@@ -653,46 +663,119 @@ function downloadWords() {
 }
 
 const reviewDialog = document.querySelector('#review-dialog')
-function startReview() {
-  if (!bookmarks.length) return
-  const words = [...bookmarks]
-  for (let i = words.length - 1; i > 0; i--) {
+
+function vocabularyCards() {
+  return bookmarks.map(word => ({ ...word, key: `word:${wordKey(word)}` }))
+}
+
+function sentenceCards(item) {
+  return [...new Set(progress[item.id]?.done ?? [])].filter(index => item.lines[index]).map(index => ({
+    ...item.lines[index],
+    key: `sentence:${item.id}:${index}`,
+    source: item.title,
+  }))
+}
+
+function pendingReviewCards() {
+  return [...vocabularyCards(), ...[sample, ...lessons].flatMap(sentenceCards)].filter(card => reviewQueue[card.key])
+}
+
+function renderReviewHub() {
+  const pending = pendingReviewCards().length
+  main.innerHTML = `<div class="page-intro"><h1>Ôn tập</h1><p>Đọc thành tiếng, tự nhớ nghĩa rồi lật thẻ để kiểm tra.</p></div>
+    <div class="review-hub-grid">
+      <section class="card review-hub-card">
+        <div class="section-title"><span class="section-icon mint">${icon('bookmark')}</span><div><h2>Từ đã lưu</h2><p>${bookmarks.length ? `${bookmarks.length} từ để ôn` : 'Lưu từ trong lúc học để tạo thẻ ôn.'}</p></div></div>
+        ${bookmarks.length ? button('Ôn từ', 'play', 'review', 'primary') : button('Mở phòng học', 'arrow-right', 'study', 'secondary')}
+      </section>
+      <section class="card review-hub-card">
+        <div class="section-title"><span class="section-icon peach">${icon('rotate-ccw')}</span><div><h2>Cần ôn lại</h2><p>${pending ? `${pending} mục từ các lượt ôn trước` : 'Các thẻ cậu đánh dấu cần ôn lại sẽ hiện ở đây.'}</p></div></div>
+        ${button('Ôn lại', 'play', 'review-pending', 'primary', pending ? '' : 'disabled')}
+      </section>
+    </div>
+    <section class="card review-hub-lessons">
+      <div class="section-title"><span class="section-icon mint">${icon('list')}</span><div><h2>Câu đã học</h2><p>Chọn một bài để ôn những câu đã đánh dấu học.</p></div></div>
+      <ul class="review-lesson-list">${[sample, ...lessons].map((item, i) => {
+        const count = sentenceCards(item).length
+        return `<li><div><strong>${esc(item.title)}</strong><small>${count} / ${item.lines.length} câu đã học</small></div>
+          ${count ? button('Ôn câu', 'play', 'review-lesson', 'secondary', `data-index="${i}"`) : button('Mở bài', 'arrow-up-right', 'open-lesson', 'secondary', `data-index="${i}"`)}</li>`
+      }).join('')}</ul>
+    </section>`
+}
+
+function startReview(deck, title, unit, opener) {
+  if (!deck.length) return
+  const cards = [...deck]
+  for (let i = cards.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))
-    const word = words[i]
-    words[i] = words[j]
-    words[j] = word
+    const card = cards[i]
+    cards[i] = cards[j]
+    cards[j] = card
   }
-  review = { words, index: 0, remembered: 0, retry: [], revealed: false }
+  review = { cards, title, unit, opener, index: 0, remembered: 0, retry: [], revealed: false }
   renderReview()
   if (!reviewDialog.open) reviewDialog.showModal()
   reviewDialog.querySelector('[data-action="review-reveal"]').focus()
 }
 
 function renderReview() {
-  const { words, index, remembered, retry, revealed } = review
-  const word = words[index]
-  reviewDialog.innerHTML = `<div class="modal-heading"><div><h2>Ôn từ vựng</h2><p>${word ? `Thẻ ${index + 1} / ${words.length}` : 'Đã hoàn thành lượt ôn'}</p></div>${iconButton('Đóng', 'x', 'close')}</div>
-    ${word ? `<div class="review-face"><strong lang="zh">${esc(word.text)}</strong>
-      ${revealed ? `<div class="word-pronunciation">${esc(word.pinyin)}${iconButton('Nghe từ', 'volume-2', 'review-speak', 'icon-button sound-button')}</div>
-        <div class="review-meaning">${esc(word.local?.[1].join(' · ') || word.english?.join(' · ') || 'Mở sổ từ để tra nghĩa của từ này.')}</div>` : '<p class="hint">Đọc từ và tự nhớ nghĩa trước khi lật thẻ.</p>'}</div>
+  const { cards, title, unit, index, remembered, retry, revealed } = review
+  const card = cards[index]
+  reviewDialog.innerHTML = `<div class="modal-heading"><div><h2 id="review-title">${title}</h2><p>${card ? `Thẻ ${index + 1} / ${cards.length}` : 'Đã hoàn thành lượt ôn'}</p></div>${iconButton('Đóng', 'x', 'close')}</div>
+    ${card ? `<div class="review-face ${card.source ? 'review-sentence' : ''}">
+      ${card.source ? `<small>${esc(card.source)}</small>` : ''}
+      <strong lang="zh">${esc(card.text)}</strong>
+      ${revealed ? reviewAnswer(card) : '<p class="hint">Đọc thành tiếng và tự nhớ nghĩa trước khi lật thẻ.</p>'}</div>
       <div class="modal-actions">${revealed
         ? button('Cần ôn lại', 'rotate-ccw', 'review-again', 'secondary') + button('Đã nhớ', 'check', 'review-remembered', 'primary')
         : button('Lật thẻ', 'eye', 'review-reveal', 'primary')}</div>`
-      : `<p class="review-result">Đã nhớ <strong>${remembered}</strong> từ · Cần ôn lại <strong>${retry.length}</strong> từ</p>
-        <div class="modal-actions">${retry.length ? button('Ôn lại từ chưa nhớ', 'rotate-ccw', 'review-retry', 'primary') : button('Xong', 'check', 'close', 'primary')}</div>`}`
+      : `<p class="review-result">Đã nhớ <strong>${remembered}</strong> ${unit} · Cần ôn lại <strong>${retry.length}</strong> ${unit}</p>
+        <div class="modal-actions">${retry.length ? button('Ôn lại thẻ chưa nhớ', 'rotate-ccw', 'review-retry', 'primary') : ''}${button('Xong', 'check', 'close', retry.length ? 'secondary' : 'primary')}</div>`}`
+}
+
+function reviewAnswer(card) {
+  const reading = card.source ? tokensFor(card).map(word => word.pinyin || word.text).join(' ') : card.pinyin
+  const meaning = card.source
+    ? card.analysis?.translation ?? card.translation
+    : card.local?.[1]?.join(' · ') || card.english?.join(' · ')
+  const grammar = card.source ? card.analysis?.grammar ?? grammarFor(card) : []
+  return `<div class="word-pronunciation">${esc(reading)}${iconButton('Nghe phát âm', 'volume-2', 'review-speak', 'icon-button sound-button')}</div>
+    <div class="review-meaning">${esc(meaning || (card.source ? 'Câu này chưa có bản dịch tiếng Việt.' : 'Mở sổ từ để tra nghĩa của từ này.'))}</div>
+    ${grammar.length ? `<ul class="review-patterns">${grammar.map(item => `<li><strong>${esc(item.pattern)}</strong><p>${esc(item.detail)}</p></li>`).join('')}</ul>` : ''}`
 }
 
 function rateReview(remembered) {
-  if (remembered) review.remembered++
-  else review.retry.push(review.words[review.index])
+  const card = review.cards[review.index]
+  if (remembered) {
+    review.remembered++
+    delete reviewQueue[card.key]
+  } else {
+    review.retry.push(card)
+    reviewQueue[card.key] = true
+  }
+  persist()
   review.index++
   review.revealed = false
   renderReview()
   reviewDialog.querySelector('[data-action="review-reveal"], .modal-actions button')?.focus()
 }
 
+reviewDialog.addEventListener('close', () => {
+  if (screen !== 'review-hub') return
+  const { action, index } = review.opener.dataset
+  renderReviewHub()
+  const target = [...main.querySelectorAll('[data-action]')].find(item => item.dataset.action === action && item.dataset.index === index)
+  if (target && !target.disabled) target.focus()
+  else {
+    const heading = main.querySelector('h1')
+    heading.tabIndex = -1
+    heading.focus()
+  }
+})
+
 const actions = {
   study: () => navigate('study'), library: () => navigate('library'), saved: () => navigate('saved'),
+  'review-hub': () => navigate('review-hub'),
   menu: () => document.querySelector('.mobile-menu').setAttribute('aria-expanded', String(app.classList.toggle('nav-open'))),
   help: () => document.querySelector('#help-dialog').showModal(),
   import: openImport, close: element => element.closest('dialog').close(),
@@ -716,8 +799,10 @@ const actions = {
   done: () => {
     const done = status().done
     const mark = done.indexOf(index)
-    if (mark >= 0) done.splice(mark, 1)
-    else done.push(index)
+    if (mark >= 0) {
+      done.splice(mark, 1)
+      delete reviewQueue[`sentence:${lesson.id}:${index}`]
+    } else done.push(index)
     persist()
     renderLine()
     main.querySelector('[data-action="done"]')?.focus()
@@ -733,12 +818,15 @@ const actions = {
     strokeWriters.forEach(writer => writer.quiz({ onComplete: () => { if (++completed === strokeWriters.length) toast('Đã viết xong các chữ.') } }))
   },
   bookmark: toggleBookmark, export: downloadWords, analyze,
-  review: startReview,
+  review: element => startReview(vocabularyCards(), 'Ôn từ vựng', 'từ', element),
+  'review-current': element => startReview(sentenceCards(lesson), 'Ôn câu đã học', 'câu', element),
+  'review-lesson': element => startReview(sentenceCards([sample, ...lessons][Number(element.dataset.index)]), 'Ôn câu đã học', 'câu', element),
+  'review-pending': element => startReview(pendingReviewCards(), 'Ôn lại mục chưa nhớ', 'mục', element),
   'review-reveal': () => { review.revealed = true; renderReview(); reviewDialog.querySelector('[data-action="review-again"]').focus() },
-  'review-speak': () => speak(review.words[review.index].text),
+  'review-speak': () => speak(review.cards[review.index].text),
   'review-again': () => rateReview(false), 'review-remembered': () => rateReview(true),
   'review-retry': () => {
-    review = { words: review.retry, index: 0, remembered: 0, retry: [], revealed: false }
+    review = { ...review, cards: review.retry, index: 0, remembered: 0, retry: [], revealed: false }
     renderReview()
     reviewDialog.querySelector('[data-action="review-reveal"]').focus()
   },
