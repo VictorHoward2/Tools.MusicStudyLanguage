@@ -19,6 +19,20 @@ npm run build
 npm start
 ```
 
+## Triển khai trên VPS
+
+Production chạy qua PM2 bằng `ecosystem.config.cjs`. Ứng dụng lắng nghe cổng nội bộ 4176, còn proxy của GeoData phục vụ HTTPS tại [msl.svg-2m.com](https://msl.svg-2m.com).
+
+```sh
+npm ci
+npm test
+npm run build
+pm2 startOrRestart ecosystem.config.cjs
+pm2 save
+```
+
+Trên VPS, Google OAuth dùng redirect URI `https://msl.svg-2m.com/api/youtube/callback`.
+
 ## Cách học
 
 - Dán lời tiếng Trung, mỗi câu một dòng, hoặc mở file TXT, SRT hoặc VTT mã hóa UTF-8. Trang tách câu, hiển thị Hán tự và phiên âm pinyin. Dùng nút điều hướng hoặc phím ← / → để đổi câu.

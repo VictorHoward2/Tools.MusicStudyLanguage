@@ -1,0 +1,14 @@
+module.exports = {
+  apps: [{
+    name: 'music-study-language',
+    cwd: __dirname,
+    script: './server.js',
+    env: {
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: '4176',
+      GOOGLE_REDIRECT_URI: 'https://msl.svg-2m.com/api/youtube/callback',
+    },
+    time: true,
+  }],
+}
