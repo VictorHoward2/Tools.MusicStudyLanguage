@@ -39,7 +39,11 @@ Trên VPS, Google OAuth dùng redirect URI `https://msl.svg-2m.com/api/youtube/c
 - Bấm một từ để xem cách đọc, nghĩa tiếng Việt nếu có, các mục từ CC-CEDICT tiếng Anh và thứ tự nét. **Tập viết** kiểm tra theo từng nét. Tính năng đọc to dùng giọng Quan Thoại sẵn có trên thiết bị.
 - Ẩn pinyin hoặc bản dịch để tự kiểm tra. Trong **Ôn tập**, lật thẻ từ đã lưu hoặc câu đã học để xem đáp án. Những thẻ được đánh dấu **Cần ôn lại** vẫn xuất hiện ở lượt sau. Có thể xuất sổ từ ra CSV.
 - Nhập SRT/VTT cùng tệp âm thanh của cậu hoặc gắn một video YouTube để phát lại đoạn tương ứng với mốc của câu hát. Độ chính xác của đoạn YouTube phụ thuộc vào trình phát nhúng. Video phải cho phép phát nhúng.
-- Bài học, tiến độ, kết quả phân tích và sổ từ lưu trên trình duyệt hiện tại. Tệp âm thanh lưu trong IndexedDB. Giới hạn mỗi bài là 400 câu và mỗi tệp âm thanh là 24 MB.
+- Khách có thể nhập bài và học ngay. **Từ đã lưu** và **Ôn tập** cần tài khoản. Khi đăng nhập, bài học dạng văn bản, tiến độ, kết quả phân tích và sổ từ được đồng bộ lên VPS. Có thể chọn chép dữ liệu khách đang có khi đăng nhập. Tệp âm thanh vẫn lưu ở nơi nhập tệp qua IndexedDB. Giới hạn mỗi bài là 400 câu và mỗi tệp âm thanh là 24 MB.
+- **Nhận dạng bằng micro** có thể dùng ngay trong **Nhập bài hát** trên trình duyệt hỗ trợ API nhận dạng giọng nói. Chọn giản thể hoặc phồn thể, bật micro, đọc lời rồi sửa văn bản thu được. Trình duyệt có thể dùng dịch vụ trực tuyến của nó. Nếu có tùy chọn **Xử lý trên thiết bị**, trình duyệt kiểm tra và cài gói Quan Thoại khi hỗ trợ. Nhận dạng tạo văn bản, còn SRT/VTT cung cấp mốc thời gian.
+- **Luyện nói** ở câu hát hoặc biểu tượng micro bên cạnh pinyin của từ cho phép nghe mẫu và tự đọc. Điểm so sánh âm tiết của văn bản nhận dạng với mẫu. Vì nguồn là văn bản nhận dạng, điểm không đo trực tiếp cao độ hoặc từng thanh điệu.
+
+Tài khoản dùng tên đăng nhập và mật khẩu. Phiên đăng nhập sản xuất dùng cookie HTTPS. SQLite lưu trong `C:/ProgramData/MusicStudyLanguage/accounts.sqlite` trên VPS và `.local/accounts.sqlite` khi phát triển. Có thể đổi vị trí qua `MSL_DATABASE_PATH`. Khi triển khai trên tên miền khác, đặt `MSL_PUBLIC_ORIGIN` thành địa chỉ HTTPS của trang.
 
 ## Tùy chọn dịch, phân tích và nhận dạng lời
 

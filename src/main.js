@@ -6,9 +6,11 @@ import '@fontsource-variable/playfair-display'
 import HanziWriter from 'hanzi-writer'
 import { sample, hasHan, tokensFor, grammarFor, parseLyrics, parseYouTube, timeLabel } from './lesson.js'
 import { audioFormat, audioLimit, loadAudio, saveAudio } from './audio.js'
+import { accountRequest, includeGuestData, profileFromState, startProfileSync, stateFromProfile } from './account.js'
+import { pronunciationMatch } from './pronunciation.js'
 import './style.css'
 
-const icons = import.meta.glob('/node_modules/lucide-static/icons/{audio-lines,music-2,library-big,book-open,bookmark,circle-help,chevron-right,arrow-up-right,headphones,plus,volume-2,arrow-left,arrow-right,pen-line,sparkles,upload,link-2,x,check,play,rotate-ccw,languages,list,align-left,type,download,search,eye,eye-off,menu}.svg', { eager: true, query: '?raw', import: 'default' })
+const icons = import.meta.glob('/node_modules/lucide-static/icons/{audio-lines,music-2,library-big,book-open,bookmark,circle-help,chevron-right,arrow-up-right,headphones,plus,volume-2,arrow-left,arrow-right,pen-line,sparkles,upload,link-2,x,check,play,rotate-ccw,languages,list,align-left,type,download,search,eye,eye-off,menu,user-round,log-out,mic,square}.svg', { eager: true, query: '?raw', import: 'default' })
 const icon = name => icons[`/node_modules/lucide-static/icons/${name}.svg`] ?? ''
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character])
 const han = value => `<span lang="zh">${esc(value)}</span>`
@@ -17,10 +19,10 @@ function readState() {
   try { return JSON.parse(localStorage.getItem(storageKey)) ?? {} } catch { return {} }
 }
 const savedState = readState()
-const lessons = Array.isArray(savedState.lessons) ? savedState.lessons : []
-const bookmarks = Array.isArray(savedState.bookmarks) ? savedState.bookmarks : []
-const progress = savedState.progress ?? {}
-const reviewQueue = savedState.reviewQueue ?? {}
+let lessons = Array.isArray(savedState.lessons) ? savedState.lessons : []
+let bookmarks = Array.isArray(savedState.bookmarks) ? savedState.bookmarks : []
+let progress = savedState.progress ?? {}
+let reviewQueue = savedState.reviewQueue ?? {}
 let lesson = lessons.find(item => item.id === savedState.active) ?? sample
 let index = Math.min(Math.max(progress[lesson.id]?.index || 0, 0), lesson.lines.length - 1)
 let showPinyin = savedState.showPinyin ?? true
@@ -40,13 +42,26 @@ let strokeVersion = 0
 let audioURL
 let clipEnd = null
 let transcription
+let microphone
+let speakingAttempt
+let practiceTarget
 let review
+let account
+let profileSync
+let syncStatus = 'saved'
+let authMode = 'login'
+let afterAuth
 const app = document.querySelector('#app')
 const root = location.pathname
 
 function persist() {
+  const state = { lessons, bookmarks, progress, reviewQueue, active: lesson.id, showPinyin, showTranslation }
+  if (profileSync) {
+    profileSync.save(profileFromState(state))
+    return true
+  }
   try {
-    localStorage.setItem(storageKey, JSON.stringify({ lessons, bookmarks, progress, reviewQueue, active: lesson.id, showPinyin, showTranslation }))
+    localStorage.setItem(storageKey, JSON.stringify(state))
     return true
   } catch {
     toast('Không lưu được dữ liệu học trong trình duyệt này.')
@@ -84,7 +99,7 @@ app.innerHTML = `
   <div class="workspace">
     <header class="topbar">
       <div class="breadcrumb">${iconButton('Mở điều hướng', 'menu', 'menu', 'icon-button mobile-menu', 'aria-expanded="false" aria-controls="sidebar"')}<span>Không gian học</span>${icon('chevron-right')}<strong id="crumb">Phòng học</strong></div>
-      ${button('Nhập bài hát', 'plus', 'import', 'primary top-import')}
+      <div class="top-actions"><div id="account-control">${button('Đăng nhập', 'user-round', 'account', 'secondary top-account')}</div>${button('Nhập bài hát', 'plus', 'import', 'primary top-import')}</div>
     </header>
     <main id="main"></main>
   </div>
@@ -101,7 +116,7 @@ app.innerHTML = `
         <p class="hint" id="audio-hint"></p>
         <div id="audio-transcription" hidden>
           <label class="consent"><input type="checkbox" name="audioPermission"> Mình đồng ý gửi tệp này tới OpenAI để nhận dạng lời.</label>
-          ${button('Nhận dạng lời tự động', 'sparkles', 'transcribe', 'secondary')}
+          ${button('Nhận dạng tệp với OpenAI', 'sparkles', 'transcribe', 'secondary')}
         </div>
       </div>
       <label class="field">Tên bài hát<input name="title" maxlength="90" placeholder="Ví dụ: Ánh trăng bên sông"></label>
@@ -120,11 +135,19 @@ app.innerHTML = `
         </div>
       </div>
       <label class="field">Lời tiếng Trung hoặc phụ đề<textarea name="lyrics" maxlength="100000" rows="5" placeholder="Dán lời ở đây, mỗi câu trên một dòng…"></textarea></label>
+      <div class="microphone-tools">
+        <div class="microphone-controls">${button('Nhận dạng bằng micro', 'mic', 'microphone', 'secondary')}
+          <select name="dictationLocale" aria-label="Ngôn ngữ nhận dạng"><option value="zh-CN">Quan Thoại · giản thể</option><option value="zh-TW">Quan Thoại · phồn thể</option></select></div>
+        <label class="consent" id="local-speech-choice" hidden><input name="localSpeech" type="checkbox"> Xử lý trên thiết bị</label>
+        <p class="hint" id="microphone-status" role="status">Trình duyệt có thể gửi giọng nói tới dịch vụ nhận dạng của nó.</p>
+      </div>
       <label class="file-field">${icon('upload')} <span id="file-label">Chọn tệp TXT, SRT, VTT hoặc LRC</span><input name="file" type="file" accept=".txt,.srt,.vtt,.lrc,text/plain,text/vtt"></label>
       <p class="form-error" id="import-error" role="alert" hidden></p>
       <div class="modal-actions">${button('Hủy', '', 'close', 'secondary')}<button class="primary" type="submit">${icon('arrow-right')}<span>Bắt đầu học</span></button></div>
     </form>
   </dialog>
+  <dialog id="auth-dialog" aria-labelledby="auth-title"></dialog>
+  <dialog id="pronunciation-dialog" aria-labelledby="pronunciation-title"></dialog>
   <dialog id="help-dialog">
     <div class="modal-heading"><div><h2>Cách học với Hán Ca</h2><p>Đi theo nhịp của riêng cậu.</p></div>${iconButton('Đóng', 'x', 'close')}</div>
     <ol class="help-steps">
@@ -142,6 +165,7 @@ const main = document.querySelector('#main')
 const importDialog = document.querySelector('#import-dialog')
 const importForm = document.querySelector('#import-form')
 const field = name => importForm.elements.namedItem(name)
+const SpeechRecognition = window.SpeechRecognition ?? window.webkitSpeechRecognition
 let toastTimer
 function toast(text) {
   const element = document.querySelector('#toast')
@@ -151,7 +175,152 @@ function toast(text) {
   toastTimer = setTimeout(() => element.classList.remove('visible'), 3800)
 }
 
+const authDialog = document.querySelector('#auth-dialog')
+const pronunciationDialog = document.querySelector('#pronunciation-dialog')
+
+function paintAccount() {
+  const label = { saving: 'Đang đồng bộ', saved: 'Đã đồng bộ', error: 'Chưa đồng bộ', expired: 'Cần đăng nhập lại' }[syncStatus]
+  const element = document.querySelector('#account-control')
+  const hasFocus = element.contains(document.activeElement)
+  element.innerHTML = account
+    ? button(esc(account.username), 'user-round', 'account', 'secondary top-account', `title="${label}"`)
+    : button('Đăng nhập', 'user-round', 'account', 'secondary top-account')
+  if (hasFocus) element.querySelector('button').focus()
+}
+
+function applyState(state) {
+  lessons = Array.isArray(state.lessons) ? state.lessons : []
+  bookmarks = Array.isArray(state.bookmarks) ? state.bookmarks : []
+  progress = state.progress ?? {}
+  reviewQueue = state.reviewQueue ?? {}
+  lesson = lessons.find(item => item.id === state.active) ?? sample
+  index = Math.min(Math.max(progress[lesson.id]?.index ?? 0, 0), lesson.lines.length - 1)
+  showPinyin = state.showPinyin ?? true
+  showTranslation = state.showTranslation ?? true
+  wordIndex = 0
+  panelTab = 'meaning'
+}
+
+function activateAccount(user, transfer = false) {
+  if (account?.username === user.username && syncStatus === 'expired') {
+    profileSync.flush()
+    return
+  }
+  profileSync?.close()
+  account = { username: user.username }
+  syncStatus = 'saved'
+  const profile = transfer ? includeGuestData(user.profile, readState()) : user.profile
+  applyState(stateFromProfile(profile))
+  profileSync = startProfileSync(user.username, user.profile, next => {
+    if (next === 'error' && syncStatus !== 'error') toast('Có thay đổi chưa đồng bộ. Hãy kiểm tra kết nối.')
+    if (next === 'expired') toast('Phiên đã hết hạn. Hãy đăng nhập lại để đồng bộ.')
+    syncStatus = next
+    paintAccount()
+  })
+  if (transfer) profileSync.save(profile)
+  paintAccount()
+  navigate(screen)
+}
+
+function paintAuth() {
+  const signedIn = account && syncStatus !== 'expired'
+  const registering = authMode === 'register'
+  const guest = readState()
+  const hasGuestData = !account && Boolean(guest.lessons?.length || guest.bookmarks?.length || Object.values(guest.progress ?? {}).some(item => item.done?.length))
+  authDialog.innerHTML = signedIn
+    ? `<div class="modal-heading"><div><h2 id="auth-title">Tài khoản</h2><p>${esc(account.username)}</p></div>${iconButton('Đóng', 'x', 'close')}</div>
+      <p class="hint">Bài học, tiến độ và sổ từ được lưu vào tài khoản. Tệp âm thanh lưu trên thiết bị đã nhập tệp.</p>
+      <p class="form-error" id="auth-error" role="alert" hidden></p>
+      <div class="modal-actions">${button('Đăng xuất', 'log-out', 'logout', 'secondary')}</div>`
+    : `<form id="auth-form">
+      <div class="modal-heading"><div><h2 id="auth-title">${registering ? 'Tạo tài khoản' : 'Đăng nhập'}</h2><p>Lưu từ, tiến độ và thẻ ôn để mở lại trên thiết bị khác.</p></div>${iconButton('Đóng', 'x', 'close')}</div>
+      <label class="field">Tên đăng nhập<input name="username" autocomplete="username" maxlength="32" minlength="3" required ${account ? `value="${esc(account.username)}" readonly` : ''}></label>
+      <label class="field">Mật khẩu<input name="password" type="password" autocomplete="${registering ? 'new-password' : 'current-password'}" ${registering ? 'minlength="12"' : ''} maxlength="256" required></label>
+      ${registering ? '<p class="hint">Tên gồm 3–32 ký tự, dùng chữ a–z, số, dấu chấm, gạch ngang hoặc gạch dưới. Mật khẩu tối thiểu 12 ký tự.</p>' : ''}
+      ${hasGuestData ? '<label class="consent"><input name="transfer" type="checkbox"> Chép bài, tiến độ và từ đã lưu từ trình duyệt này vào tài khoản.</label>' : ''}
+      <p class="form-error" id="auth-error" role="alert" hidden></p>
+      <div class="modal-actions">${account ? '' : button(registering ? 'Đã có tài khoản' : 'Tạo tài khoản', '', 'auth-mode', 'secondary')}<button class="primary" type="submit">${registering ? 'Đăng ký' : 'Đăng nhập'}</button></div>
+    </form>`
+}
+
+function authError(message) {
+  const error = document.querySelector('#auth-error')
+  if (!error) return
+  error.hidden = false
+  error.textContent = message
+}
+
+function openAuth(callback) {
+  afterAuth = callback
+  authMode = 'login'
+  paintAuth()
+  if (!authDialog.open) authDialog.showModal()
+}
+
+function requireAccount(callback) {
+  if (account && syncStatus !== 'expired') callback()
+  else openAuth(callback)
+}
+
+authDialog.addEventListener('submit', async event => {
+  event.preventDefault()
+  const form = event.target
+  const personal = new FormData(form)
+  const submit = form.querySelector('[type="submit"]')
+  const mode = authMode
+  submit.disabled = true
+  for (const button of form.querySelectorAll('[data-action="auth-mode"], [data-action="close"]')) button.disabled = true
+  try {
+    const user = await accountRequest(mode, 'POST', { username: personal.get('username'), password: personal.get('password') })
+    const callback = afterAuth
+    activateAccount(user, personal.has('transfer'))
+    authDialog.close()
+    callback?.()
+    toast(mode === 'register' ? 'Đã tạo tài khoản.' : 'Đã đăng nhập.')
+  } catch (error) {
+    authError({
+      400: 'Tên đăng nhập hoặc mật khẩu chưa đúng định dạng.',
+      401: 'Tên đăng nhập hoặc mật khẩu không đúng.',
+      409: 'Tên đăng nhập đã được sử dụng.',
+      429: 'Có quá nhiều lần thử. Hãy đợi một lúc rồi thử lại.',
+    }[error.status] ?? 'Chưa kết nối được với máy chủ. Hãy thử lại.')
+  } finally {
+    submit.disabled = false
+    for (const button of form.querySelectorAll('[data-action="auth-mode"], [data-action="close"]')) button.disabled = false
+  }
+})
+
+authDialog.addEventListener('cancel', event => {
+  if (authDialog.querySelector('[type="submit"]:disabled')) event.preventDefault()
+})
+
+async function logout(element) {
+  element.disabled = true
+  try {
+    if (!await profileSync.flush()) return authError('Còn dữ liệu chưa đồng bộ. Hãy kết nối lại rồi thử đăng xuất.')
+    await accountRequest('logout', 'POST', undefined, account.username)
+    profileSync.close()
+    profileSync = undefined
+    account = undefined
+    applyState(readState())
+    authDialog.close()
+    paintAccount()
+    navigate('study')
+    toast('Đã đăng xuất.')
+  } catch { authError('Chưa đăng xuất được. Hãy thử lại.') }
+  finally { element.disabled = false }
+}
+
+window.addEventListener('online', () => profileSync?.flush())
+window.addEventListener('beforeunload', event => {
+  if (profileSync?.dirty()) { event.preventDefault(); event.returnValue = '' }
+})
+
 function navigate(view) {
+  if ((view === 'saved' || view === 'review-hub') && (!account || syncStatus === 'expired')) {
+    openAuth(() => navigate(view))
+    return
+  }
   if (audioURL) {
     const audio = document.querySelector('#lesson-audio')
     audio?.pause()
@@ -219,6 +388,7 @@ function renderLine() {
       }).join('')}</div>
       ${translationHTML(line)}
       <div class="listen-actions">${button('Nghe phát âm', 'volume-2', 'speak-line', 'secondary listen')}
+        ${button('Luyện nói', 'mic', 'practice-line', 'secondary listen')}
         ${(lesson.video || lesson.audio) && Number.isFinite(line.start) ? button('Nghe đoạn hát', 'play', 'media-line', 'secondary listen') : ''}</div>
     </div>
     <div class="sentence-actions">
@@ -279,13 +449,13 @@ function paintWord() {
   const box = document.querySelector('#word-card')
   const word = activeWord
   if (!word) { box.innerHTML = '<p class="muted">Chọn một từ để tra cứu.</p>'; return }
-  const bookmarked = bookmarks.some(item => wordKey(item) === wordKey(word))
+  const bookmarked = account && bookmarks.some(item => wordKey(item) === wordKey(word))
   const chars = [...word.text].filter(hasHan)
   box.innerHTML = `
-    <div class="word-heading"><div class="label-with-icon">${icon('book-open')}<span>GIẢI NGHĨA TỪ</span></div>${iconButton(bookmarked ? 'Bỏ lưu từ' : 'Lưu từ', 'bookmark', 'bookmark', 'icon-button bookmark-button', `aria-pressed="${bookmarked}"`)}</div>
+    <div class="word-heading"><div class="label-with-icon">${icon('book-open')}<span>GIẢI NGHĨA TỪ</span></div>${iconButton(bookmarked ? 'Bỏ lưu từ' : 'Lưu từ', 'bookmark', 'bookmark', 'icon-button bookmark-button', `aria-pressed="${Boolean(bookmarked)}"`)}</div>
     <div class="word-feature">
       <div class="featured-han" lang="zh">${esc(word.text)}</div>
-      <div class="word-pronunciation"><span>${esc(word.pinyin)}</span>${iconButton('Nghe phát âm từ', 'volume-2', 'speak-word', 'icon-button sound-button')}</div>
+      <div class="word-pronunciation"><span>${esc(word.pinyin)}</span>${iconButton('Nghe phát âm từ', 'volume-2', 'speak-word', 'icon-button sound-button')}${iconButton('Luyện phát âm từ', 'mic', 'practice-word', 'icon-button sound-button')}</div>
     </div>
     <div class="word-tabs" aria-label="Nội dung từ vựng">
       ${button('Nghĩa của từ', 'book-open', 'meaning', 'word-tab', `aria-pressed="${panelTab === 'meaning'}"`)}
@@ -418,6 +588,81 @@ function speak(text) {
   synth.speak(utterance)
 }
 
+function openPronunciation(text, word) {
+  practiceTarget = text
+  pronunciationDialog.innerHTML = `
+    <div class="modal-heading"><div><h2 id="pronunciation-title">Luyện phát âm ${word ? 'từ' : 'câu'}</h2><p>Nghe mẫu rồi đọc thành tiếng.</p></div>${iconButton('Đóng', 'x', 'close')}</div>
+    <div class="review-face review-sentence"><strong lang="zh">${esc(text)}</strong>
+    ${button('Nghe mẫu', 'volume-2', 'practice-sample', 'secondary')}</div>
+    <p class="hint">Điểm dựa trên âm tiết của lời trình duyệt nhận dạng. Trình duyệt có thể gửi âm thanh tới dịch vụ nhận dạng.</p>
+    <p class="hint" id="pronunciation-status" role="status">${SpeechRecognition ? '' : 'Trình duyệt này chưa hỗ trợ chấm qua nhận dạng giọng nói.'}</p>
+    <div id="pronunciation-result" aria-live="polite"></div>
+    <div class="modal-actions">${button('Bắt đầu nói', 'mic', 'practice-listen', 'primary', SpeechRecognition ? '' : 'disabled')}</div>`
+  pronunciationDialog.showModal()
+}
+
+function listenForPronunciation() {
+  const control = pronunciationDialog.querySelector('[data-action="practice-listen"]')
+  if (speakingAttempt) {
+    control.disabled = true
+    speakingAttempt.stop()
+    return
+  }
+  window.speechSynthesis?.cancel()
+  const target = practiceTarget
+  const status = document.querySelector('#pronunciation-status')
+  const result = document.querySelector('#pronunciation-result')
+  const sampleButton = pronunciationDialog.querySelector('[data-action="practice-sample"]')
+  const instance = new SpeechRecognition()
+  speakingAttempt = instance
+  instance.lang = 'zh-CN'
+  instance.continuous = false
+  instance.interimResults = false
+  control.querySelector('span').textContent = 'Dừng và chấm'
+  sampleButton.disabled = true
+  status.textContent = 'Đang mở micro…'
+  result.replaceChildren()
+  const finish = () => {
+    if (speakingAttempt !== instance) return
+    speakingAttempt = undefined
+    control.disabled = false
+    sampleButton.disabled = false
+    control.querySelector('span').textContent = 'Thử lại'
+    if (status.textContent.includes('Đang')) status.textContent = 'Chưa nhận được lời tiếng Trung. Hãy thử lại.'
+  }
+  instance.onstart = () => { status.textContent = 'Đang nghe…' }
+  instance.onresult = event => {
+    const heard = event.results[event.resultIndex]?.[0]?.transcript?.slice(0, 1200) ?? ''
+    const match = pronunciationMatch(target, heard)
+    if (!match) { status.textContent = 'Chưa nhận được lời tiếng Trung. Hãy thử lại.'; return }
+    status.textContent = ''
+    result.innerHTML = `<div class="pronunciation-result">
+      <strong>${match.score}% khớp âm tiết</strong>
+      <p>Trình duyệt nghe được ${han(heard)}</p>
+      <p>Pinyin mẫu · ${esc(match.expected)}</p>
+      <p>Pinyin nhận dạng · ${esc(match.actual)}</p>
+      ${match.score === 100 && !match.exactText ? '<p>Âm tiết khớp, chữ được nhận dạng khác với mẫu.</p>' : ''}
+    </div>`
+  }
+  instance.onerror = event => {
+    status.textContent = {
+      'not-allowed': 'Hãy cấp quyền dùng micro rồi thử lại.',
+      'audio-capture': 'Trình duyệt chưa tìm thấy micro hoạt động.',
+      network: 'Chưa kết nối được dịch vụ nhận dạng của trình duyệt.',
+    }[event.error] ?? 'Chưa nhận được lời tiếng Trung. Hãy thử lại.'
+    finish()
+  }
+  instance.onend = finish
+  try { instance.start() }
+  catch { status.textContent = 'Không thể khởi động micro.'; finish() }
+}
+
+pronunciationDialog.addEventListener('close', () => {
+  const instance = speakingAttempt
+  if (!instance) return
+  try { instance.abort() } finally { instance.onend() }
+})
+
 function playVideo(line) {
   if (!lesson.video) return
   const start = Number.isFinite(line?.start) ? Math.floor(line.start) : null
@@ -499,6 +744,11 @@ function importError(message) {
 function openImport() {
   importError('')
   setImportTab(importTab)
+  document.querySelector('#local-speech-choice').hidden = typeof SpeechRecognition?.available !== 'function' || typeof SpeechRecognition?.install !== 'function'
+  if (!SpeechRecognition) {
+    document.querySelector('[data-action="microphone"]').disabled = true
+    document.querySelector('#microphone-status').textContent = 'Trình duyệt này chưa hỗ trợ nhận dạng bằng micro. Cậu vẫn có thể dán lời hoặc nhập tệp.'
+  }
   if (!importDialog.open) importDialog.showModal()
 }
 async function addLesson(lines, video, title, file) {
@@ -526,6 +776,7 @@ async function addLesson(lines, video, title, file) {
 
 importForm.addEventListener('submit', event => {
   event.preventDefault()
+  if (microphone || transcription) return importError('Hãy đợi nhận dạng xong hoặc dừng micro trước khi tạo bài.')
   const video = importTab === 'youtube' ? parseYouTube(field('url').value) : null
   if (importTab === 'youtube' && !video) return importError('Link YouTube chưa hợp lệ.')
   const lyrics = field('lyrics').value
@@ -548,6 +799,7 @@ field('lyrics').addEventListener('input', () => importError(''))
 
 async function transcribe() {
   if (transcription || !config.ai) return
+  if (microphone) return importError('Hãy dừng micro trước khi nhận dạng tệp.')
   const file = field('audio').files[0]
   const format = audioFormat(file)
   if (!format || !file.size || file.size > audioLimit) return importError('Hãy chọn tệp âm thanh đúng định dạng, tối đa 24 MB.')
@@ -572,11 +824,116 @@ async function transcribe() {
   } finally {
     transcription = undefined
     button.disabled = false
-    label.textContent = 'Nhận dạng lời tự động'
+    label.textContent = 'Nhận dạng tệp với OpenAI'
   }
 }
 
-importDialog.addEventListener('close', () => transcription?.abort())
+async function dictate() {
+  if (!SpeechRecognition) return
+  if (transcription) return importError('Hãy đợi nhận dạng tệp xong trước khi bật micro.')
+  const control = document.querySelector('[data-action="microphone"]')
+  const message = document.querySelector('#microphone-status')
+  const locale = field('dictationLocale')
+  const localSpeech = field('localSpeech')
+  if (microphone) {
+    control.disabled = true
+    message.textContent = 'Đang hoàn tất bản nhận dạng…'
+    microphone.stop()
+    return
+  }
+  const instance = new SpeechRecognition()
+  microphone = instance
+  instance.lang = locale.value
+  instance.continuous = true
+  instance.interimResults = false
+  const local = localSpeech.checked
+  if (local) instance.processLocally = true
+  const accepted = new Set()
+  let received = false
+  let issue = ''
+  control.querySelector('span').textContent = 'Dừng micro'
+  control.setAttribute('aria-pressed', 'true')
+  locale.disabled = true
+  localSpeech.disabled = true
+  message.textContent = 'Đang mở micro…'
+  const finish = () => {
+    if (microphone !== instance) return
+    microphone = undefined
+    control.querySelector('span').textContent = 'Nhận dạng bằng micro'
+    control.setAttribute('aria-pressed', 'false')
+    control.disabled = false
+    locale.disabled = false
+    localSpeech.disabled = false
+    message.textContent = issue || (received ? 'Đã thêm phần lời nhận dạng. Hãy nghe lại và sửa nếu cần.' : 'Chưa nhận được lời. Cậu có thể thử lại hoặc dán lời.')
+  }
+  instance.onstart = () => { message.textContent = 'Đang nghe tiếng Quan Thoại…' }
+  instance.onresult = event => {
+    if (microphone !== instance || !importDialog.open) return
+    const next = []
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const result = event.results[i]
+      if (!result.isFinal || accepted.has(i)) continue
+      accepted.add(i)
+      const text = result[0]?.transcript.trim()
+      if (text) next.push(text)
+    }
+    if (!next.length) return
+    const lyrics = field('lyrics')
+    const content = [lyrics.value.trimEnd(), ...next].filter(Boolean).join('\n')
+    if (content.length > 100_000) {
+      issue = 'Phần lời đã đạt giới hạn. Hãy chia nội dung thành nhiều bài.'
+      instance.stop()
+      return
+    }
+    lyrics.value = content
+    received = true
+    importError('')
+  }
+  instance.onerror = event => {
+    issue = {
+      'not-allowed': 'Cần cho phép trình duyệt sử dụng micro để nhận dạng.',
+      'audio-capture': 'Trình duyệt chưa tìm thấy micro hoạt động.',
+      network: 'Dịch vụ nhận dạng của trình duyệt chưa kết nối được.',
+      'no-speech': 'Chưa nghe rõ tiếng nói. Cậu có thể thử lại.',
+    }[event.error] ?? (event.error === 'aborted' ? '' : 'Trình duyệt chưa nhận dạng được. Cậu có thể dán lời hoặc dùng tệp.')
+    finish()
+  }
+  instance.onend = finish
+  try {
+    if (local) {
+      control.disabled = true
+      const options = { langs: [instance.lang], processLocally: true }
+      message.textContent = 'Đang kiểm tra gói nhận dạng tiếng Quan Thoại…'
+      const availability = await SpeechRecognition.available(options)
+      if (microphone !== instance || !importDialog.open) { finish(); return }
+      if (availability === 'unavailable') {
+        issue = 'Thiết bị chưa hỗ trợ nhận dạng Quan Thoại ngoại tuyến. Bỏ chọn xử lý trên thiết bị để thử chế độ trực tuyến.'
+        finish()
+        return
+      }
+      if (availability !== 'available') {
+        message.textContent = 'Đang cài gói nhận dạng trên thiết bị…'
+        if (!await SpeechRecognition.install(options)) {
+          issue = 'Chưa cài được gói tiếng Quan Thoại. Hãy thử lại hoặc chọn chế độ trực tuyến.'
+          finish()
+          return
+        }
+      }
+      if (microphone !== instance || !importDialog.open) { finish(); return }
+      control.disabled = false
+    }
+    instance.start()
+  }
+  catch { issue = 'Không thể khởi động micro trên trình duyệt này.'; finish() }
+}
+
+importDialog.addEventListener('close', () => {
+  transcription?.abort()
+  if (microphone) {
+    const instance = microphone
+    try { instance.abort() } finally { instance.onend() }
+  }
+})
 field('audio').addEventListener('change', () => {
   transcription?.abort()
   importError('')
@@ -654,17 +1011,18 @@ async function analyze() {
   }
 }
 
-function toggleBookmark() {
-  if (!activeWord) return
-  const savedIndex = bookmarks.findIndex(item => wordKey(item) === wordKey(activeWord))
+function toggleBookmark(word = activeWord, addOnly = false) {
+  if (!word) return
+  const savedIndex = bookmarks.findIndex(item => wordKey(item) === wordKey(word))
+  if (addOnly && savedIndex >= 0) return
   if (savedIndex < 0) {
-    const english = lookup.get(activeWord.text)?.[0]?.meanings
-    bookmarks.unshift({ ...activeWord, ...(english?.length ? { english } : {}) })
+    const english = lookup.get(word.text)?.[0]?.meanings
+    bookmarks.unshift({ ...word, ...(english?.length ? { english } : {}) })
     toast('Đã lưu từ vào sổ.')
   }
   else {
     bookmarks.splice(savedIndex, 1)
-    delete reviewQueue[`word:${wordKey(activeWord)}`]
+    delete reviewQueue[`word:${wordKey(word)}`]
     toast('Đã bỏ lưu từ.')
   }
   persist()
@@ -804,10 +1162,14 @@ reviewDialog.addEventListener('close', () => {
 const actions = {
   study: () => navigate('study'), library: () => navigate('library'), saved: () => navigate('saved'),
   'review-hub': () => navigate('review-hub'),
+  account: () => openAuth(),
+  'auth-mode': () => { authMode = authMode === 'login' ? 'register' : 'login'; paintAuth(); authDialog.querySelector('[name="username"]').focus() },
+  logout,
   menu: () => document.querySelector('.mobile-menu').setAttribute('aria-expanded', String(app.classList.toggle('nav-open'))),
   help: () => document.querySelector('#help-dialog').showModal(),
   import: openImport, close: element => element.closest('dialog').close(),
   'mode-manual': () => setImportTab('manual'), 'mode-youtube': () => setImportTab('youtube'), 'mode-audio': () => setImportTab('audio'), 'youtube-connect': connect, transcribe,
+  microphone: dictate,
   prev: () => changeLine(index - 1, 'prev'), next: () => changeLine(index + 1, 'next'),
   jump: element => changeLine(Number(element.dataset.index), 'jump'),
   'open-lesson': element => selectLesson([sample, ...lessons][Number(element.dataset.index)]),
@@ -837,6 +1199,9 @@ const actions = {
     if (done.length === lesson.lines.length) toast('Cậu đã học hết các câu trong bài này.')
   },
   'speak-line': () => speak(lesson.lines[index].text), 'speak-word': () => speak(activeWord.text),
+  'practice-line': () => openPronunciation(lesson.lines[index].text, false),
+  'practice-word': () => openPronunciation(activeWord.text, true),
+  'practice-sample': () => speak(practiceTarget), 'practice-listen': listenForPronunciation,
   video: () => playVideo(), 'media-line': playMediaLine,
   meaning: () => { panelTab = 'meaning'; paintWord(); main.querySelector('[data-action="meaning"]')?.focus() },
   writing: () => { panelTab = 'writing'; paintWord(); main.querySelector('[data-action="writing"]')?.focus() },
@@ -845,9 +1210,17 @@ const actions = {
     let completed = 0
     strokeWriters.forEach(writer => writer.quiz({ onComplete: () => { if (++completed === strokeWriters.length) toast('Đã viết xong các chữ.') } }))
   },
-  bookmark: toggleBookmark, export: downloadWords, analyze,
+  bookmark: () => {
+    const word = activeWord
+    if (account && syncStatus !== 'expired') toggleBookmark(word)
+    else openAuth(() => toggleBookmark(word, true))
+  },
+  export: downloadWords, analyze,
   review: element => startReview(vocabularyCards(), 'Ôn từ vựng', 'từ', element),
-  'review-current': element => startReview(sentenceCards(lesson), 'Ôn câu đã học', 'câu', element),
+  'review-current': element => requireAccount(() => {
+    if (element.isConnected) startReview(sentenceCards(lesson), 'Ôn câu đã học', 'câu', element)
+    else navigate('review-hub')
+  }),
   'review-lesson': element => startReview(sentenceCards([sample, ...lessons][Number(element.dataset.index)]), 'Ôn câu đã học', 'câu', element),
   'review-pending': element => startReview(pendingReviewCards(), 'Ôn lại mục chưa nhớ', 'mục', element),
   'review-reveal': () => { review.revealed = true; renderReview(); reviewDialog.querySelector('[data-action="review-again"]').focus() },
@@ -876,6 +1249,10 @@ document.addEventListener('keydown', event => {
 })
 window.speechSynthesis?.getVoices()
 navigate('study')
+try {
+  const session = await accountRequest('session')
+  if (!account && !authDialog.open) activateAccount(session)
+} catch { /* guests can use the classroom */ }
 try {
   const response = await fetch('/api/config')
   if (response.ok) config = await response.json()

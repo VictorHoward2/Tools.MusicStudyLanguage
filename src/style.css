@@ -61,6 +61,9 @@ h1, h2, h3, p { margin: 0; }
 .icon-button { min-height: 34px; width: 34px; height: 34px; padding: 5px; border-color: #e0e9df; background: transparent; color: #396353; }
 .top-import { min-height: 40px; font-size: 12px; padding-inline: 15px; }
 .top-import svg { width: 16px; height: 16px; }
+.top-actions { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.top-account { max-width: 170px; white-space: nowrap; }
+.top-account span { overflow: hidden; text-overflow: ellipsis; }
 
 main { max-width: 1480px; margin-inline: auto; padding: 29px clamp(20px, 3.3vw, 58px) 48px; }
 .hero { position: relative; isolation: isolate; display: flex; min-height: 242px; align-items: center; overflow: hidden; border: 1px solid #d2e2d5; border-radius: 17px; background: #dce9db; }
@@ -217,6 +220,10 @@ dialog::backdrop { background: #142d27a0; }
 .youtube-fallback p { color: #4b695a; font-size: 11px; line-height: 1.55; }
 .youtube-fallback a { min-height: 32px; padding-block: 6px; text-decoration: none; }
 .youtube-fallback code { font-size: 11px; }
+.microphone-tools { margin-top: 9px; }
+.microphone-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.microphone-controls select { min-height: 36px; max-width: 100%; padding: 6px; border: 1px solid #dce6dc; border-radius: 7px; color: #355c4b; background: #fff; font-size: 11px; }
+.microphone-controls [aria-pressed="true"] { color: #96362c; border-color: #e0bbb4; background: #fff1ee; }
 .file-field { position: relative; display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; padding: 7px 9px; color: #3b6453; border: 1px dashed #aac5b5; border-radius: 7px; font-size: 11px; cursor: pointer; overflow-wrap: anywhere; }
 .file-field:focus-within { outline: 2px solid #478b72; outline-offset: 3px; }
 .file-field input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
@@ -232,6 +239,8 @@ input[type="checkbox"] { accent-color: #286451; }
 .review-sentence > strong { font-size: clamp(27px, 6vw, 34px); line-height: 1.35; font-weight: 500; }
 .review-face > small { color: var(--subtle); font-size: 11px; overflow-wrap: anywhere; }
 .review-meaning, .review-result { color: #375a4b; font-size: 12px; line-height: 1.65; }
+.pronunciation-result { display: grid; gap: 4px; margin-top: 8px; padding: 10px; border-radius: 8px; background: #edf4e9; color: #375a4b; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.pronunciation-result > strong { font-size: 14px; }
 .review-patterns { display: grid; width: 100%; gap: 6px; margin: 0; padding: 0; list-style: none; text-align: left; color: #375a4b; font-size: 11px; line-height: 1.6; }
 .review-patterns li { padding: 7px 9px; border-radius: 6px; background: #f8faf5; }
 #toast { position: fixed; right: 18px; bottom: 18px; z-index: 4; max-width: min(360px, calc(100% - 36px)); padding: 10px 13px; border-radius: 8px; background: #235a48; color: #fff; font-size: 12px; opacity: 0; pointer-events: none; transform: translateY(8px); transition: opacity .18s, transform .18s; }
@@ -258,6 +267,8 @@ input[type="checkbox"] { accent-color: #286451; }
   .breadcrumb { gap: 8px; font-size: 11px; }
   .breadcrumb > span, .breadcrumb > svg { display: none; }
   .top-import { min-height: 34px; padding: 7px 8px; font-size: 11px; }
+  .top-account { max-width: 98px; min-height: 34px; padding: 6px; gap: 4px; font-size: 10px; }
+  .top-account svg { width: 13px; height: 13px; }
   .hero { min-height: 193px; border-radius: 12px; }
   .hero-art { left: 21%; opacity: .82; }
   .hero-content { max-width: 92%; padding: 19px 14px; }

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
+import { accountRoutes } from './accounts.js'
 
 try { process.loadEnvFile() } catch (error) { if (error.code !== 'ENOENT') throw error }
 
@@ -30,6 +31,12 @@ const han = /\p{Script=Han}/u
 const require = createRequire(import.meta.url)
 
 app.disable('x-powered-by')
+const publicOrigin = process.env.MSL_PUBLIC_ORIGIN
+if (publicOrigin) app.set('trust proxy', 'loopback')
+app.use('/api/account', accountRoutes({
+  publicOrigin,
+  dbPath: process.env.MSL_DATABASE_PATH || fileURLToPath(new URL('./.local/accounts.sqlite', import.meta.url)),
+}))
 app.use('/api', express.json({ limit: '16kb' }), (req, res, next) => {
   res.set('Cache-Control', 'no-store')
   if (req.method === 'POST' && req.get('sec-fetch-site') === 'cross-site') return res.sendStatus(403)
