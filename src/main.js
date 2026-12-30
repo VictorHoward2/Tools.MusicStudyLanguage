@@ -5,7 +5,7 @@ import '@fontsource/be-vietnam-pro/700.css'
 import '@fontsource-variable/playfair-display'
 import HanziWriter from 'hanzi-writer'
 import { sample, hasHan, toSimplified, tokensFor, grammarFor, parseLyrics, parseYouTube, timeLabel, localGlossFor } from './lesson.js'
-import { audioFormat, audioLimit, loadAudio, saveAudio } from './audio.js'
+import { audioFormat, audioLimit, loadAudio, removeAudio, saveAudio } from './audio.js'
 import { accountRequest, includeGuestData, profileFromState, startProfileSync, stateFromProfile } from './account.js'
 import { pronunciationMatch } from './pronunciation.js'
 import { canRecord, recordLocally, segmentsToVtt, transcribeLocally } from './local-speech.js'
@@ -67,6 +67,10 @@ let profileSync
 let syncStatus = 'saved'
 let authMode = 'login'
 let afterAuth
+let libraryPage = 1
+let libraryRequest = 0
+let publications = new Map()
+let lessonOperation
 const app = document.querySelector('#app')
 const root = location.pathname
 
@@ -175,6 +179,7 @@ app.innerHTML = `
     </form>
   </dialog>
   <dialog id="auth-dialog" aria-labelledby="auth-title"></dialog>
+  <dialog id="lesson-dialog" aria-labelledby="lesson-dialog-title"></dialog>
   <dialog id="pronunciation-dialog" aria-labelledby="pronunciation-title"></dialog>
   <dialog id="help-dialog">
     <div class="modal-heading"><div><h2>Cách học với Hán Ca</h2><p>Đi theo nhịp của riêng cậu.</p></div>${iconButton('Đóng', 'x', 'close')}</div>
@@ -204,6 +209,7 @@ function toast(text) {
 }
 
 const authDialog = document.querySelector('#auth-dialog')
+const lessonDialog = document.querySelector('#lesson-dialog')
 const pronunciationDialog = document.querySelector('#pronunciation-dialog')
 
 function paintAccount() {
@@ -235,7 +241,8 @@ function activateAccount(user, transfer = false) {
     return
   }
   profileSync?.close()
-  account = { username: user.username }
+  account = { username: user.username, admin: Boolean(user.admin) }
+  publications = new Map()
   syncStatus = 'saved'
   const profile = transfer ? includeGuestData(user.profile, readState()) : user.profile
   applyState(stateFromProfile(profile))
@@ -303,6 +310,7 @@ authDialog.addEventListener('submit', async event => {
     const callback = afterAuth
     activateAccount(user, personal.has('transfer'))
     authDialog.close()
+    afterAuth = undefined
     callback?.()
     toast(mode === 'register' ? 'Đã tạo tài khoản.' : 'Đã đăng nhập.')
   } catch (error) {
@@ -330,6 +338,7 @@ async function logout(element) {
     profileSync.close()
     profileSync = undefined
     account = undefined
+    publications = new Map()
     applyState(readState())
     authDialog.close()
     paintAccount()
@@ -380,12 +389,14 @@ function renderStudy() {
     <section class="hero">
       <div class="hero-art"></div>
       <div class="hero-content">
-        <div class="hero-kicker">${icon('music-2')}${demo ? 'BÀI HỌC MẪU' : 'BÀI HÁT CỦA CẬU'}</div>
+        <div class="hero-kicker">${icon('music-2')}${demo ? 'BÀI HỌC MẪU' : lesson.public ? 'BÀI HỌC CÔNG KHAI' : 'BÀI HÁT CỦA CẬU'}</div>
         <h1>${esc(lesson.title)}</h1>
         ${demo ? `<div class="hero-han" lang="zh">${sample.han}</div>` : ''}
         <div class="hero-meta"><span>${icon('headphones')} Tiếng Quan Thoại</span><i></i><span>${lesson.lines.length} câu hát</span></div>
       </div>
     </section>
+    ${!account && !demo && !lesson.public ? guestLessonNote(lesson) : ''}
+    ${account && !demo && !lesson.public ? `<div class="lesson-sharing">${button('Quyền xem bài', '', 'lesson-visibility', 'secondary', `data-id="${esc(lesson.id)}"`)}</div>` : ''}
     ${lesson.video ? `<section class="video-card" aria-label="Video YouTube"><div id="video-target"></div><div class="video-toolbar">${button('Mở video tại đây', 'play', 'video', 'secondary')}<a href="https://www.youtube.com/watch?v=${esc(lesson.video)}" target="_blank" rel="noopener noreferrer">Xem trên YouTube ${icon('arrow-up-right')}</a></div></section>` : ''}
     ${lesson.audio ? '<section class="video-card audio-card" aria-label="Tệp âm thanh"><audio id="lesson-audio" controls preload="metadata"></audio><p class="hint" id="audio-status" role="status">Đang mở tệp âm thanh…</p></section>' : ''}
     <div class="study-grid lesson-grid">
@@ -671,17 +682,225 @@ async function loadStrokes(chars) {
   if (!strokeWriters.length) toast('Chưa có dữ liệu nét cho những chữ này.')
 }
 
-function renderLibrary() {
-  main.innerHTML = `<div class="page-intro"><h1>Thư viện bài hát</h1><p>Mở lại một bài và tiếp tục từ câu đang học.</p></div>
-    <div class="library-grid">${[sample, ...lessons].map((item, i) => {
-      const count = progress[item.id]?.done?.length ?? 0
-      return `<article class="card library-item">
-        <span class="section-icon mint">${icon('music-2')}</span>
-        <div><h2>${esc(item.title)}</h2><p>${count} / ${item.lines.length} câu đã học</p></div>
-        ${iconButton('Mở bài học', 'arrow-up-right', 'open-lesson', 'icon-button', `data-index="${i}"`)}
-      </article>`
-    }).join('')}</div>`
+function guestLessonNote(item) {
+  return `<div class="card guest-lesson-note"><div><strong>Cậu có thể học tiếp bài này trên trình duyệt này.</strong>
+    <p>Muốn mở bài trên thiết bị khác? Đăng nhập để lưu vào tài khoản.</p></div>
+    ${button('Đăng nhập để lưu', 'user-round', 'save-guest-lesson', 'secondary', `data-id="${esc(item.id)}"`)}</div>`
 }
+
+function personalLibrary() {
+  return lessons.length ? `<div class="library-grid">${lessons.map(item => {
+    const count = progress[item.id]?.done?.length ?? 0
+    const visibility = publications.get(item.id)
+    const label = !account ? 'Trên trình duyệt này' : visibility?.hidden ? 'Riêng tư · Đã gỡ khỏi thư viện chung' : visibility ? 'Công khai' : 'Riêng tư'
+    return `<article class="card library-item personal-lesson"><span class="section-icon mint">${icon('music-2')}</span>
+      <div><h3>${esc(item.title)}</h3><p>${esc(label)} · ${count} / ${item.lines.length} câu đã học</p></div>
+      ${iconButton('Mở bài học', 'arrow-up-right', 'open-personal-lesson', 'icon-button', `data-id="${esc(item.id)}"`)}
+      <div class="library-tools">
+        ${account ? button('Quyền xem', '', 'lesson-visibility', 'secondary', `data-id="${esc(item.id)}"`) : button('Đăng nhập để lưu', '', 'save-guest-lesson', 'secondary', `data-id="${esc(item.id)}"`)}
+        ${button('Sửa', '', 'edit-lesson', 'text-button', `data-id="${esc(item.id)}"`)}
+        ${button('Xóa', '', 'delete-lesson', 'text-button library-delete', `data-id="${esc(item.id)}"`)}
+      </div></article>`
+  }).join('')}</div>` : '<p class="muted empty">Bài cậu nhập sẽ xuất hiện ở đây.</p>'
+}
+
+function renderLibrary() {
+  main.innerHTML = `<div class="page-intro"><h1>Thư viện bài hát</h1></div>
+    <section class="library-section"><h2>Bài của cậu</h2><div id="personal-library">${personalLibrary()}</div></section>
+    <section class="library-section"><h2>Thư viện chung</h2>
+      <div class="library-grid"><article class="card library-item"><span class="section-icon mint">${icon('music-2')}</span>
+        <div><h3>${esc(sample.title)}</h3><p>Bài mẫu · ${sample.lines.length} câu</p></div>
+        ${iconButton('Mở bài mẫu', 'arrow-up-right', 'open-sample', 'icon-button')}</article></div>
+      <div id="public-library" aria-live="polite"></div></section>`
+  loadLibrary()
+}
+
+async function refreshPublications() {
+  const current = account
+  if (!current) return
+  const rows = await accountRequest('library/mine')
+  if (current === account) publications = new Map(rows.map(row => [row.lessonId, row]))
+}
+
+async function loadLibrary() {
+  const request = ++libraryRequest
+  const box = main.querySelector('#public-library')
+  const personal = main.querySelector('#personal-library')
+  box.textContent = 'Đang tải thư viện chung…'
+  refreshPublications().then(() => {
+    if (personal.isConnected && request === libraryRequest) personal.innerHTML = personalLibrary()
+  }).catch(() => {})
+  try {
+    const { items, hasNext } = await accountRequest(`library?page=${libraryPage}`)
+    if (!box.isConnected || request !== libraryRequest) return
+    if (!items.length && libraryPage > 1) { libraryPage--; return loadLibrary() }
+    box.innerHTML = items.length ? `<div class="library-grid">${items.map(item => `<article class="card library-item"><span class="section-icon mint">${icon('music-2')}</span>
+      <div><h3>${esc(item.title)}</h3><p>${item.lineCount} câu</p></div>
+      ${iconButton('Mở bài công khai', 'arrow-up-right', 'open-public-lesson', 'icon-button', `data-id="${esc(item.id)}"`)}
+      ${account?.admin ? button('Gỡ', '', 'moderate-lesson', 'text-button library-delete', `data-id="${esc(item.id)}"`) : ''}</article>`).join('')}</div>
+      ${libraryPage > 1 || hasNext ? `<div class="catalog-pagination">${button('Trang trước', 'arrow-left', 'public-page', 'secondary', `data-step="-1" ${libraryPage === 1 ? 'disabled' : ''}`)}<span>Trang ${libraryPage}</span>${button('Trang sau', 'arrow-right', 'public-page', 'secondary', `data-step="1" ${hasNext ? '' : 'disabled'}`)}</div>` : ''}`
+      : '<p class="muted empty">Chưa có bài do cộng đồng đăng.</p>'
+  } catch {
+    if (box.isConnected && request === libraryRequest) box.innerHTML = button('Thử tải lại', 'rotate-ccw', 'retry-library', 'secondary')
+  }
+}
+
+async function openPublicLesson(id) {
+  const page = screen
+  try {
+    const item = await accountRequest(`library/${encodeURIComponent(id)}`)
+    if (screen === page) selectLesson(item)
+  } catch { toast('Bài này hiện không còn trong thư viện chung.'); if (screen === 'library') loadLibrary() }
+}
+
+function saveGuestLesson(id) {
+  const item = lessons.find(song => song.id === id)
+  if (!item) return
+  const guestProgress = progress[id]
+  requireAccount(() => {
+    if (!lessons.some(song => song.id === id)) {
+      lessons.push(item)
+      if (guestProgress) progress[id] = guestProgress
+    }
+    selectLesson(lessons.find(song => song.id === id))
+    openLessonDialog('visibility', id)
+  })
+}
+
+function showLessonDialog(title, body, label) {
+  lessonDialog.innerHTML = `<form><div class="modal-heading"><h2 id="lesson-dialog-title">${esc(title)}</h2>${iconButton('Đóng', 'x', 'close')}</div>
+    ${body}<p class="form-error" role="alert" hidden></p><div class="modal-actions">
+    ${button('Hủy', '', 'close', 'secondary')}<button class="primary" type="submit">${esc(label)}</button></div></form>`
+  if (!lessonDialog.open) lessonDialog.showModal()
+}
+
+function openLessonDialog(mode, id) {
+  const item = lessons.find(song => song.id === id)
+  if (!item && mode !== 'moderate') return
+  lessonOperation = { mode, id, audio: item?.audio }
+  if (mode === 'edit') {
+    const timed = item.lines.every(line => Number.isFinite(line.start) && line.end > line.start)
+    const lyrics = timed ? segmentsToVtt(item.lines.map(line => ({ ...line, text: line.text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') }))) : item.lines.map(line => line.text).join('\n')
+    lessonOperation.lyrics = lyrics
+    lessonOperation.timed = timed
+    showLessonDialog('Sửa bài hát', `<label class="field">Tên bài<input name="title" required maxlength="300" value="${esc(item.title)}"></label>
+      <label class="field">Lời tiếng Trung<textarea name="lyrics" required rows="8">${esc(lyrics)}</textarea></label>
+      <p class="hint">${timed ? 'Giữ các dòng mốc thời gian nếu muốn phát theo câu. ' : ''}Tiến độ và bản dịch của các câu bị thay đổi sẽ được đặt lại. Nếu bài đang công khai, bản công khai cũng được cập nhật.</p>`, 'Lưu thay đổi')
+  } else if (mode === 'delete') {
+    showLessonDialog('Xóa bài hát', `<p class="hint">Xóa <strong>${esc(item.title)}</strong> cùng tiến độ và các bản dịch của bài. Nếu đã đăng, bài cũng sẽ được gỡ khỏi thư viện chung.</p>`, 'Xóa bài')
+  } else if (mode === 'moderate') {
+    showLessonDialog('Gỡ bài công khai', '<p class="hint">Bài sẽ biến mất khỏi thư viện chung. Bản riêng của người đăng vẫn ở trong tài khoản của họ.</p>', 'Gỡ bài')
+  } else {
+    const current = publications.get(id)
+    showLessonDialog('Quyền xem bài', `<p class="hint">${esc(item.title)}</p>
+      <fieldset class="visibility-options"><legend>Ai có thể xem?</legend>
+        <label><input type="radio" name="visibility" value="private" ${!current || current.hidden ? 'checked' : ''}><span><strong>Riêng tư</strong><small>Chỉ cậu xem được trong tài khoản của mình.</small></span></label>
+        <label><input type="radio" name="visibility" value="public" ${current && !current.hidden ? 'checked' : ''} ${current?.hidden ? 'disabled' : ''}><span><strong>Công khai</strong><small>Tên, lời và link YouTube nếu có sẽ xuất hiện trong thư viện chung.</small></span></label>
+      </fieldset>
+      ${current?.hidden ? '<p class="hint">Quản trị viên đã gỡ bài này khỏi thư viện chung.</p>' : ''}
+      <label class="consent" data-publish-confirm hidden><input type="checkbox" name="authorized"> Mình có quyền chia sẻ nội dung bài này.</label>`, 'Lưu riêng tư')
+    lessonOperation.publication = current
+    updateVisibilityForm()
+  }
+}
+
+function updateVisibilityForm() {
+  const form = lessonDialog.querySelector('form')
+  const isPublic = form.elements.visibility.value === 'public'
+  const confirm = isPublic && !lessonOperation.publication
+  form.querySelector('[data-publish-confirm]').hidden = !confirm
+  form.elements.authorized.required = confirm
+  form.querySelector('[type="submit"]').textContent = confirm ? 'Đăng công khai' : isPublic ? 'Giữ công khai' : 'Lưu riêng tư'
+}
+
+async function showVisibility(id) {
+  try {
+    await refreshPublications()
+    if (screen === 'library' || (screen === 'study' && lesson.id === id)) openLessonDialog('visibility', id)
+  } catch { toast('Chưa kiểm tra được quyền xem. Cậu thử lại nhé.') }
+}
+
+function editLesson(item, title, submittedLyrics, operation) {
+  if (!title) return 'Cậu hãy nhập tên bài.'
+  if (submittedLyrics !== operation.lyrics) {
+    const lines = operation.timed ? parseLyrics(submittedLyrics, true)
+      : submittedLyrics.split(/\r?\n/).map(text => ({ text: text.trim() })).filter(line => line.text)
+    if (!lines.length || lines.length > 400 || lines.some(line => !hasHan(line.text) || line.text.length > 240)) {
+      return 'Mỗi bài cần 1–400 câu có Hán tự, tối đa 240 ký tự mỗi câu.'
+    }
+    const unchanged = new Set()
+    item.lines = lines.map((line, i) => {
+      const previous = item.lines[i]
+      if (previous?.text === line.text && (!operation.timed || (line.start === previous.start && line.end === previous.end))) {
+        unchanged.add(i)
+        return previous
+      }
+      return !operation.timed && previous && lines.length === item.lines.length ? { ...line, start: previous.start, end: previous.end } : line
+    })
+    const prior = progress[item.id]
+    if (prior) {
+      prior.done = prior.done.filter(i => unchanged.has(i))
+      prior.index = Math.min(prior.index, item.lines.length - 1)
+    }
+    for (let i = 0; i < 400; i++) if (!unchanged.has(i)) delete reviewQueue[`sentence:${item.id}:${i}`]
+    if (lesson === item) index = Math.min(index, item.lines.length - 1)
+  }
+  item.title = title
+}
+
+lessonDialog.addEventListener('change', event => {
+  if (event.target.name === 'visibility') updateVisibilityForm()
+})
+lessonDialog.addEventListener('cancel', event => {
+  if (lessonDialog.querySelector('[type="submit"]:disabled')) event.preventDefault()
+})
+lessonDialog.addEventListener('submit', async event => {
+  event.preventDefault()
+  const form = event.target
+  const submit = form.querySelector('[type="submit"]')
+  const controls = [...form.querySelectorAll('button')]
+  const errorBox = form.querySelector('[role="alert"]')
+  const data = new FormData(form)
+  const { mode, id, publication } = lessonOperation
+  const item = lessons.find(song => song.id === id)
+  const fail = message => { errorBox.textContent = message; errorBox.hidden = false }
+  errorBox.hidden = true
+  const originalStates = controls.map(control => control.disabled)
+  controls.forEach(control => { control.disabled = true })
+  try {
+    if (mode === 'visibility') {
+      if (!account || !await profileSync.flush()) return fail('Bài chưa đồng bộ. Cậu thử lại sau khi kết nối được.')
+      if (data.get('visibility') === 'public' && !publication) {
+        const row = await accountRequest(`library/publish/${encodeURIComponent(id)}`, 'POST', { authorized: data.has('authorized') }, account.username)
+        publications.set(id, row)
+      } else if (data.get('visibility') === 'private' && publication && !publication.hidden) {
+        await accountRequest(`library/${publication.id}`, 'DELETE', undefined, account.username)
+        publications.delete(id)
+      }
+    } else if (mode === 'moderate') {
+      await accountRequest(`library/${encodeURIComponent(id)}`, 'DELETE', undefined, account.username)
+    } else if (mode === 'edit') {
+      const message = editLesson(item, data.get('title').trim(), data.get('lyrics'), lessonOperation)
+      if (message) return fail(message)
+      if (!persist() || (profileSync && !await profileSync.flush())) return fail('Thay đổi chưa lưu được. Cậu thử lại nhé.')
+    } else if (mode === 'delete') {
+      if (item) {
+        lessons = lessons.filter(song => song.id !== id)
+        delete progress[id]
+        for (let i = 0; i < item.lines.length; i++) delete reviewQueue[`sentence:${id}:${i}`]
+        if (lesson === item) { lesson = sample; index = status().index }
+      }
+      if (!persist() || (profileSync && !await profileSync.flush())) return fail('Chưa lưu được thay đổi. Cậu thử lại nhé.')
+      const guestCopy = account && readState().lessons?.some(song => song.id === id && song.audio)
+      if (lessonOperation.audio && !guestCopy) await removeAudio(id).catch(() => {})
+    }
+    lessonDialog.close()
+    if (screen === 'library') renderLibrary()
+    toast(mode === 'delete' ? 'Đã xóa bài.' : mode === 'moderate' ? 'Đã gỡ khỏi thư viện chung.' : 'Đã lưu bài.')
+  } catch (error) {
+    fail(error.status === 409 ? 'Bài đã được quản trị viên gỡ khỏi thư viện chung.' : 'Chưa lưu được thay đổi. Cậu thử lại nhé.')
+  } finally { controls.forEach((control, i) => { control.disabled = originalStates[i] }); submit.disabled = false }
+})
 
 const catalogOrders = [
   ['relevance', 'Phù hợp nhất'], ['hsk-asc', 'HSK thấp → cao'], ['hsk-desc', 'HSK cao → thấp'],
@@ -835,7 +1054,7 @@ function changeLine(next, returnFocus) {
 
 function selectLesson(item) {
   lesson = item
-  index = status().index
+  index = Math.min(status().index, item.lines.length - 1)
   wordIndex = 0
   panelTab = 'meaning'
   const saved = persist()
@@ -1691,7 +1910,20 @@ const actions = {
   microphone: dictate,
   prev: () => changeLine(index - 1, 'prev'), next: () => changeLine(index + 1, 'next'),
   jump: element => changeLine(Number(element.dataset.index), 'jump'),
+  'open-sample': () => selectLesson(sample),
   'open-lesson': element => selectLesson([sample, ...lessons][Number(element.dataset.index)]),
+  'open-personal-lesson': element => {
+    const item = lessons.find(song => song.id === element.dataset.id)
+    if (item) selectLesson(item)
+  },
+  'open-public-lesson': element => openPublicLesson(element.dataset.id),
+  'save-guest-lesson': element => saveGuestLesson(element.dataset.id),
+  'lesson-visibility': element => requireAccount(() => showVisibility(element.dataset.id)),
+  'edit-lesson': element => openLessonDialog('edit', element.dataset.id),
+  'delete-lesson': element => openLessonDialog('delete', element.dataset.id),
+  'moderate-lesson': element => openLessonDialog('moderate', element.dataset.id),
+  'public-page': element => { libraryPage += Number(element.dataset.step); loadLibrary() },
+  'retry-library': loadLibrary,
   word: element => {
     wordIndex = Number(element.dataset.index)
     document.querySelectorAll('.token').forEach(button => button.setAttribute('aria-pressed', String(button === element)))

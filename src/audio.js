@@ -21,3 +21,4 @@ async function audioStore(mode, action) {
 
 export const saveAudio = (id, file) => audioStore('readwrite', store => store.put(file, id))
 export const loadAudio = id => audioStore('readonly', store => store.get(id))
+export const removeAudio = id => audioStore('readwrite', store => store.delete(id))

@@ -47,6 +47,7 @@ const translateSentence = sentenceTranslator({ local: localSentenceTranslator({
 let activeTranslations = 0
 app.use('/api/account', accountRoutes({
   publicOrigin,
+  admins: (process.env.MSL_ADMIN_ACCOUNT_IDS ?? '').split(',').map(Number).filter(id => Number.isSafeInteger(id) && id > 0),
   dbPath: process.env.MSL_DATABASE_PATH || fileURLToPath(new URL('./.local/accounts.sqlite', import.meta.url)),
 }))
 app.use('/api', express.json({ limit: '16kb' }), (req, res, next) => {

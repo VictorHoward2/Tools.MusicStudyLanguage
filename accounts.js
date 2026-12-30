@@ -1,5 +1,5 @@
 import express from 'express'
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -55,8 +55,14 @@ const changes = z.strictObject({
   settings: z.strictObject({ active: lessonId.optional(), showPinyin: z.boolean().optional(), showTranslation: z.boolean().optional() }).optional(),
 })
 const emptyProfile = { lessons: {}, bookmarks: {}, positions: {}, completed: {}, review: {}, settings: {} }
+const publicationId = /^pub-[a-f0-9-]{36}$/
 
-export function accountRoutes({ dbPath, publicOrigin }) {
+function publicLesson(item) {
+  const { title, video, lines } = item
+  return { title, video, lines: lines.map(({ text, start, end }) => ({ text, start, end })) }
+}
+
+export function accountRoutes({ dbPath, publicOrigin, admins = [] }) {
   if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(dbPath)
   db.exec(`
@@ -76,6 +82,18 @@ export function accountRoutes({ dbPath, publicOrigin }) {
       expires INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires);
+    CREATE TABLE IF NOT EXISTS publications (
+      id TEXT PRIMARY KEY,
+      owner_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      lesson_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      line_count INTEGER NOT NULL,
+      content TEXT NOT NULL,
+      published_at INTEGER NOT NULL,
+      hidden INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(owner_id, lesson_id)
+    );
+    CREATE INDEX IF NOT EXISTS publication_listing ON publications(hidden, published_at DESC, id DESC);
   `)
   const byUsername = db.prepare('SELECT id, username, salt, password_hash, profile FROM accounts WHERE username = ?')
   const bySession = db.prepare(`
@@ -87,6 +105,15 @@ export function accountRoutes({ dbPath, publicOrigin }) {
   const addSession = db.prepare('INSERT INTO sessions (token_hash, account_id, expires) VALUES (?, ?, ?)')
   const dropSession = db.prepare('DELETE FROM sessions WHERE token_hash = ?')
   const dropExpired = db.prepare('DELETE FROM sessions WHERE expires <= ?')
+  const publication = db.prepare('SELECT * FROM publications WHERE id = ?')
+  const ownedPublication = db.prepare('SELECT id, hidden FROM publications WHERE owner_id = ? AND lesson_id = ?')
+  const ownedPublications = db.prepare('SELECT id, lesson_id AS lessonId, hidden FROM publications WHERE owner_id = ?')
+  const listPublications = db.prepare('SELECT id, title, line_count AS lineCount FROM publications WHERE hidden = 0 ORDER BY published_at DESC, id DESC LIMIT 25 OFFSET ?')
+  const publish = db.prepare('INSERT INTO publications (id, owner_id, lesson_id, title, line_count, content, published_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+  const updatePublication = db.prepare('UPDATE publications SET title = ?, line_count = ?, content = ? WHERE owner_id = ? AND lesson_id = ? AND hidden = 0')
+  const removePublication = db.prepare('DELETE FROM publications WHERE id = ?')
+  const removeOwnedPublication = db.prepare('DELETE FROM publications WHERE owner_id = ? AND lesson_id = ? AND hidden = 0')
+  const hidePublication = db.prepare("UPDATE publications SET hidden = 1, content = '{}', title = '', line_count = 0 WHERE id = ?")
 
   const router = express.Router()
   const cookieName = publicOrigin?.startsWith('https:') ? '__Host-han_ca' : 'han_ca'
@@ -115,7 +142,8 @@ export function accountRoutes({ dbPath, publicOrigin }) {
     const token = sessionToken(req)
     return token && bySession.get(digest(token), Date.now())
   }
-  const sessionData = account => ({ username: account.username, profile: JSON.parse(account.profile) })
+  const isAdmin = account => Boolean(account && admins.includes(account.id))
+  const sessionData = account => ({ username: account.username, admin: isAdmin(account), profile: JSON.parse(account.profile) })
   function openSession(req, res, account) {
     const existing = sessionToken(req)
     if (existing) dropSession.run(digest(existing))
@@ -172,6 +200,47 @@ export function accountRoutes({ dbPath, publicOrigin }) {
     if (token) dropSession.run(digest(token))
     return res.clearCookie(cookieName, cookie).sendStatus(204)
   })
+  router.get('/library', (req, res) => {
+    const raw = req.query.page ?? '1'
+    if (typeof raw !== 'string' || !/^[1-9]\d{0,4}$/.test(raw)) return res.sendStatus(400)
+    const rows = listPublications.all((Number(raw) - 1) * 24)
+    res.json({ items: rows.slice(0, 24), hasNext: rows.length > 24 })
+  })
+  router.get('/library/mine', (req, res) => {
+    const account = accountFor(req)
+    return account ? res.json(ownedPublications.all(account.id)) : res.sendStatus(401)
+  })
+  router.get('/library/:id', (req, res) => {
+    const row = publicationId.test(req.params.id) && publication.get(req.params.id)
+    if (!row || row.hidden) return res.sendStatus(404)
+    res.json({ ...JSON.parse(row.content), id: row.id, public: true })
+  })
+  router.post('/library/publish/:id', smallJson, (req, res) => {
+    const account = accountFor(req)
+    if (!account || req.get('x-han-ca-user') !== account.username) return res.sendStatus(401)
+    const id = lessonId.safeParse(req.params.id)
+    if (!id.success || req.body?.authorized !== true) return res.sendStatus(400)
+    const profile = JSON.parse(account.profile)
+    const item = Object.hasOwn(profile.lessons, id.data) && profile.lessons[id.data]
+    if (!item) return res.sendStatus(404)
+    const existing = ownedPublication.get(account.id, id.data)
+    if (existing?.hidden) return res.sendStatus(409)
+    if (existing) return res.json(existing)
+    if (!consume(`publish:${account.id}`, 20, 60 * minute)) return res.sendStatus(429)
+    const key = `pub-${randomUUID()}`
+    publish.run(key, account.id, id.data, item.title, item.lines.length, JSON.stringify(publicLesson(item)), Date.now())
+    res.status(201).json({ id: key, hidden: 0 })
+  })
+  router.delete('/library/:id', (req, res) => {
+    const account = accountFor(req)
+    if (!account || req.get('x-han-ca-user') !== account.username) return res.sendStatus(401)
+    const row = publicationId.test(req.params.id) && publication.get(req.params.id)
+    if (!row || row.hidden) return res.sendStatus(404)
+    if (row.owner_id === account.id) removePublication.run(row.id)
+    else if (isAdmin(account)) hidePublication.run(row.id)
+    else return res.sendStatus(403)
+    res.sendStatus(204)
+  })
   router.patch('/profile', (req, res, next) => {
     if (!accountFor(req)) return res.sendStatus(401)
     next()
@@ -193,7 +262,18 @@ export function accountRoutes({ dbPath, publicOrigin }) {
     }
     const serialized = JSON.stringify(profile)
     if (Buffer.byteLength(serialized) > limit) return res.sendStatus(413)
-    setProfile.run(serialized, account.id)
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      setProfile.run(serialized, account.id)
+      for (const [key, value] of Object.entries(parsed.data.lessons ?? {})) {
+        if (value === null) removeOwnedPublication.run(account.id, key)
+        else if (ownedPublication.get(account.id, key)) updatePublication.run(value.title, value.lines.length, JSON.stringify(publicLesson(value)), account.id, key)
+      }
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
     res.sendStatus(204)
   })
   return router

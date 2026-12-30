@@ -201,6 +201,23 @@ main { max-width: 1480px; margin-inline: auto; padding: 29px clamp(20px, 3.3vw, 
 .library-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr)); gap: 13px; margin-top: 23px; }
 .library-item { display: flex; align-items: center; gap: 10px; padding: 15px; }
 .library-item > div { flex: 1; overflow-wrap: anywhere; }
+.library-section { margin-top: 27px; }
+.library-section h2 { color: var(--forest); font-size: 17px; }
+.library-section .library-grid { margin-top: 10px; }
+.library-item h3 { font-size: 14px; color: #284b3e; line-height: 1.35; }
+.personal-lesson { flex-wrap: wrap; }
+.personal-lesson > .library-tools { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 5px; border-top: 1px solid var(--line); padding-top: 8px; }
+.library-tools button { min-height: 33px; padding-block: 6px; }
+.library-delete { color: #884237; }
+.guest-lesson-note { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 14px; padding: 13px 16px; }
+.guest-lesson-note strong { color: var(--forest); font-size: 13px; }
+.guest-lesson-note p { margin-top: 4px; color: var(--subtle); font-size: 11px; line-height: 1.5; }
+.lesson-sharing { display: flex; justify-content: flex-end; margin-top: 12px; }
+#public-library { margin-top: 10px; color: var(--subtle); font-size: 12px; }
+.visibility-options { display: grid; gap: 8px; margin: 13px 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.visibility-options legend { color: var(--forest); font-size: 12px; font-weight: 600; }
+.visibility-options label { display: flex; align-items: flex-start; gap: 8px; padding: 4px 2px; font-size: 12px; }
+.visibility-options small { display: block; margin-top: 3px; color: var(--subtle); line-height: 1.5; }
 .saved-card { padding: 14px; }
 .saved-toolbar { display: flex; align-items: center; gap: 7px; }
 .search-field { display: flex; flex: 1; align-items: center; gap: 7px; min-width: 0; padding: 0 8px; color: #557466; border: 1px solid #dce6dc; border-radius: 8px; }

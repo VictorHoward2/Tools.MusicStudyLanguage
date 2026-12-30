@@ -58,3 +58,64 @@ test('profile deltas preserve independent edits and explicitly remove deleted it
     { completed: { 'moon-river:1': true, 'moon-river:2': true }, settings: { showPinyin: false } },
   ), { completed: { 'moon-river:0': null, 'moon-river:2': true }, settings: { showPinyin: false } })
 })
+
+test('publications require owner consent and expose only the shared lesson fields', async () => {
+  const app = express()
+  app.use('/account', accountRoutes({ dbPath: ':memory:', admins: [3], publicOrigin: 'https://msl.example.test' }))
+  const server = app.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const api = `http://127.0.0.1:${server.address().port}/account/`
+  const request = (path, method = 'GET', session = {}, body) => fetch(api + path, {
+    method, headers: { Origin: 'https://msl.example.test', 'X-Han-Ca': '1', 'Content-Type': 'application/json', ...session },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  async function register(username) {
+    const response = await request('register', 'POST', {}, { username, password: 'fixture password 123' })
+    assert.equal(response.status, 200)
+    const data = await response.json()
+    assert.equal(data.admin, username === 'moderator-fixture')
+    return { 'X-Han-Ca-User': username, Cookie: response.headers.get('set-cookie').split(';')[0] }
+  }
+  const fixture = {
+    id: 'own-lesson', title: 'Câu luyện tập', audio: true, video: 'abcdefghijk',
+    lines: [{ text: '大家好。', start: 1, end: 2, sentenceMeaning: { text: 'Chào mọi người.', source: 'direct-api' } }],
+  }
+  const get = async (path, session) => (await request(path, 'GET', session)).json()
+  try {
+    const owner = await register('owner-fixture')
+    const other = await register('other-fixture')
+    const admin = await register('moderator-fixture')
+    const patch = value => request('profile', 'PATCH', owner, { lessons: { 'own-lesson': value } })
+    const publish = (session, authorized = true) => request('library/publish/own-lesson', 'POST', session, { authorized })
+    assert.equal((await patch(fixture)).status, 204)
+    assert.deepEqual((await get('library')).items, [])
+    assert.equal((await publish({})).status, 401)
+    assert.equal((await publish(other)).status, 404)
+    assert.equal((await publish(owner, false)).status, 400)
+    const first = await publish(owner)
+    assert.equal(first.status, 201)
+    const { id } = await first.json()
+    const route = `library/${id}`
+    assert.deepEqual((await get('library')).items, [{ id, title: fixture.title, lineCount: 1 }])
+    assert.deepEqual(await get(route), { id, title: fixture.title, video: fixture.video, public: true, lines: [{ text: '大家好。', start: 1, end: 2 }] })
+    assert.deepEqual(await get('library/mine', other), [])
+    assert.equal((await request(route, 'DELETE', other)).status, 403)
+    assert.equal((await patch({ ...fixture, title: 'Câu đã sửa' })).status, 204)
+    assert.equal((await get(route)).title, 'Câu đã sửa')
+    assert.equal((await request(route, 'DELETE', owner)).status, 204)
+    assert.equal((await request(route)).status, 404)
+    const again = await (await publish(owner)).json()
+    assert.equal((await request(`library/${again.id}`, 'DELETE', admin)).status, 204)
+    assert.equal((await publish(owner)).status, 409)
+    assert.ok((await get('session', owner)).profile.lessons[fixture.id])
+    assert.deepEqual((await get('library')).items, [])
+    const another = { ...fixture, id: 'delete-fixture' }
+    assert.equal((await request('profile', 'PATCH', owner, { lessons: { [another.id]: another } })).status, 204)
+    const removed = await (await request(`library/publish/${another.id}`, 'POST', owner, { authorized: true })).json()
+    assert.equal((await request('profile', 'PATCH', owner, { lessons: { [another.id]: null } })).status, 204)
+    assert.equal((await request(`library/${removed.id}`)).status, 404)
+  } finally {
+    server.closeAllConnections()
+    await new Promise(resolve => server.close(resolve))
+  }
+})
