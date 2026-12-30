@@ -10,6 +10,8 @@ import { lyricsRoutes } from './lyrics-search.js'
 import { dictionaryParts } from './dictionary-parts.js'
 import { lookupVietnamese, parseCedict, parseVietnameseWiktionary } from './dictionary-data.js'
 import { localSentenceTranslator, sentenceTranslator } from './sentence-translation.js'
+import { buildDictionarySearch, dictionarySearchOptions } from './dictionary-search.js'
+import hskData from './data/hsk-levels.json' with { type: 'json' }
 
 try { process.loadEnvFile() } catch (error) { if (error.code !== 'ENOENT') throw error }
 
@@ -57,6 +59,7 @@ const readDictionary = name => gunzipSync(readFileSync(new URL(`./data/${name}`,
 const dictionary = parseCedict(readDictionary('cedict.txt.gz'))
 const vietDirect = parseVietnameseWiktionary(readDictionary('viwiktionary-mandarin.jsonl.gz'))
 const vietViaEnglish = parseCedict(readDictionary('cvdict.u8.gz'))
+let dictionarySearch
 
 app.use('/api/speech', speech.router)
 app.use('/api/lyrics', lyricsRoutes())
@@ -66,6 +69,17 @@ app.get('/api/dictionary', (req, res) => {
   res.json(Array.from(word).length <= 40 ? (dictionary.get(word) ?? []).slice(0, 20) : [])
 })
 app.get('/api/dictionary/parts', (req, res) => res.json(dictionaryParts(req.query.word, dictionary)))
+app.get('/api/dictionary/search', async (req, res) => {
+  const options = dictionarySearchOptions(req.query)
+  if (!options) return res.sendStatus(400)
+  if (!takeAttempt(`dictionary-search:${req.ip}`, 90)) return res.sendStatus(429)
+  dictionarySearch ??= buildDictionarySearch({ dictionary, vietDirect, vietViaEnglish, hskWords: hskData.words }).catch(error => {
+    dictionarySearch = undefined
+    throw error
+  })
+  const search = await dictionarySearch
+  res.json(search(options))
+})
 app.get('/api/dictionary/lookup', (req, res) => {
   const word = typeof req.query.word === 'string' ? req.query.word.trim() : ''
   if (!word || [...word].length > 40) return res.json({ entries: [], vietnamese: null, parts: [] })

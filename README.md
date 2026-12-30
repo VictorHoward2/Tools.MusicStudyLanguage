@@ -37,6 +37,7 @@ Trên VPS, Google OAuth dùng redirect URI `https://msl.svg-2m.com/api/youtube/c
 
 - Dán lời tiếng Trung, mỗi câu một dòng, hoặc mở tệp TXT, SRT, VTT hay LRC mã hóa UTF-8. Trang tách câu, hiển thị Hán tự và phiên âm pinyin. Dùng nút điều hướng hoặc phím ← / → để đổi câu.
 - Bấm một từ để xem cách đọc, nghĩa tiếng Việt nếu có, các mục từ CC-CEDICT tiếng Anh và thứ tự nét. **Tập viết** kiểm tra theo từng nét. Tính năng đọc to dùng giọng Quan Thoại sẵn có trên thiết bị.
+- Mở **Từ điển** trong thanh điều hướng để tra Hán tự giản thể hoặc phồn thể, pinyin có dấu hoặc số thanh, và nghĩa Việt hoặc Anh. Có thể lọc theo từng cấp của HSK 3.0 hoặc HSK 2.0, sắp xếp theo HSK, pinyin hoặc số ký tự. Trong hai cách sắp xếp theo HSK, mục từ chưa có trong chuẩn đã chọn nằm ở cuối. Tra từ không cần đăng nhập.
 - Ẩn pinyin hoặc bản dịch để tự kiểm tra. Trong **Ôn tập**, lật thẻ từ đã lưu hoặc câu đã học để xem đáp án. Những thẻ được đánh dấu **Cần ôn lại** vẫn xuất hiện ở lượt sau. Có thể xuất sổ từ ra CSV.
 - Nhập SRT/VTT cùng tệp âm thanh của cậu hoặc gắn một video YouTube để phát lại đoạn tương ứng với mốc của câu hát. Độ chính xác của đoạn YouTube phụ thuộc vào trình phát nhúng. Video phải cho phép phát nhúng.
 - Khách có thể nhập bài và học ngay. **Từ đã lưu** và **Ôn tập** cần tài khoản. Khi đăng nhập, bài học dạng văn bản, tiến độ, kết quả phân tích và sổ từ được đồng bộ lên VPS. Có thể chọn chép dữ liệu khách đang có khi đăng nhập. Tệp âm thanh vẫn lưu ở nơi nhập tệp qua IndexedDB. Giới hạn mỗi bài là 400 câu và mỗi tệp âm thanh là 24 MB.

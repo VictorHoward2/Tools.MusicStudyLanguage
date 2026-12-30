@@ -212,6 +212,26 @@ main { max-width: 1480px; margin-inline: auto; padding: 29px clamp(20px, 3.3vw, 
 .saved-gloss small { display: block; margin-top: 3px; }
 .saved-hsk-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 9px; color: #4b695a; font-size: 11px; }
 .saved-hsk-filter select { border: 1px solid #dce6dc; border-radius: 7px; padding: 6px 8px; background: var(--paper); color: #244438; font-size: 11px; }
+.catalog-card { padding: 17px; }
+.catalog-card .search-field input { font-size: 13px; }
+.catalog-filters { display: grid; grid-template-columns: 1fr minmax(0, 1.45fr) minmax(0, 1.45fr); gap: 8px; margin-top: 13px; }
+.catalog-filters label { display: grid; min-width: 0; gap: 5px; color: #4b695a; font-size: 11px; font-weight: 600; }
+.catalog-filters select { width: 100%; min-height: 36px; padding: 5px 6px; border: 1px solid #dce6dc; border-radius: 7px; background: var(--paper); color: #244438; font: inherit; font-weight: 400; }
+.catalog-status { margin: 16px 0 5px; }
+.catalog-list { display: grid; gap: 3px; padding: 0; margin: 0; list-style: none; }
+.catalog-result { display: grid; grid-template-columns: minmax(92px, 1fr) minmax(0, 2fr) auto; grid-template-areas: "han gloss grade" "reading gloss grade"; align-items: center; gap: 3px 12px; width: 100%; padding: 8px; border: 1px solid transparent; border-bottom-color: var(--line); border-radius: 7px; background: var(--paper); color: #344f43; text-align: left; }
+.catalog-result:hover, .catalog-result[aria-pressed="true"] { background: #edf4ea; border-color: #dfebdf; }
+.catalog-spelling { grid-area: han; font-size: 21px; overflow-wrap: anywhere; }
+.catalog-spelling small { margin-left: 6px; color: #60786c; font-size: 15px; }
+.catalog-reading { grid-area: reading; color: #5a7568; font-size: 11px; overflow-wrap: anywhere; }
+.catalog-gloss { grid-area: gloss; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.catalog-gloss small { color: #567063; font-size: 9px; font-weight: 600; }
+.catalog-result .hsk-badge { grid-area: grade; white-space: nowrap; }
+.catalog-pagination { display: flex; align-items: center; justify-content: space-between; gap: 5px; margin-top: 14px; }
+.catalog-pagination span { font-size: 10px; }
+.catalog-pagination button { padding-inline: 7px; }
+.catalog-pagination svg { width: 12px; }
+.catalog-back { min-height: 31px; margin-bottom: 8px; padding-block: 3px; }
 .empty { padding: 15px 3px; }
 .review-hub-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 14px; margin-top: 23px; }
 .review-hub-card, .review-hub-lessons { padding: 18px; }
@@ -313,6 +333,8 @@ input[type="checkbox"] { accent-color: #286451; }
   .study-grid { grid-template-columns: 1fr; margin-top: 13px; gap: 13px; }
   .lesson-grid { grid-template-areas: "sentence" "word" "meaning" "grammar" "playlist"; }
   .word-card { position: static; }
+  .catalog-card { padding: 12px; }
+  .catalog-result { gap: 3px 6px; grid-template-columns: minmax(72px, 1fr) minmax(0, 2fr) auto; }
   .sentence-actions { padding-inline: 9px; }
   .sentence-actions > button { font-size: 10px; gap: 3px; padding-inline: 6px; }
   .sentence-actions svg { width: 12px; height: 12px; }

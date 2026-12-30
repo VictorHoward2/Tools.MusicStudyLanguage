@@ -35,6 +35,8 @@ const localWords = {
 }
 for (const [word, type, notes] of sample.lines[0].words) localWords[word] = [type, notes]
 
+export const localGlossWords = Object.keys(localWords)
+
 export function localGlossFor(word) {
   const simplified = Object.hasOwn(localWords, word) ? word : simplify(word)
   return Object.hasOwn(localWords, simplified) ? localWords[simplified] : undefined

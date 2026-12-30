@@ -11,7 +11,7 @@ import { pronunciationMatch } from './pronunciation.js'
 import { canRecord, recordLocally, segmentsToVtt, transcribeLocally } from './local-speech.js'
 import './style.css'
 
-const icons = import.meta.glob('/node_modules/lucide-static/icons/{audio-lines,music-2,library-big,book-open,bookmark,circle-help,chevron-right,arrow-up-right,headphones,plus,volume-2,arrow-left,arrow-right,pen-line,sparkles,upload,link-2,x,check,play,rotate-ccw,languages,list,align-left,type,download,search,eye,eye-off,menu,user-round,log-out,mic,square}.svg', { eager: true, query: '?raw', import: 'default' })
+const icons = import.meta.glob('/node_modules/lucide-static/icons/{audio-lines,music-2,library-big,book-open,book-search,bookmark,circle-help,chevron-right,arrow-up-right,headphones,plus,volume-2,arrow-left,arrow-right,pen-line,sparkles,upload,link-2,x,check,play,rotate-ccw,languages,list,align-left,type,download,search,eye,eye-off,menu,user-round,log-out,mic,square}.svg', { eager: true, query: '?raw', import: 'default' })
 const icon = name => icons[`/node_modules/lucide-static/icons/${name}.svg`] ?? ''
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character])
 const han = value => `<span lang="zh">${esc(value)}</span>`
@@ -40,6 +40,9 @@ let lookup = new Map()
 let lookupHsk
 let hskBand = () => ''
 let hskLoadFailed = false
+const catalog = { q: '', edition: '3', level: 'all', sort: 'relevance', page: 1, items: [], selected: null }
+let catalogRequest
+let catalogTimer
 const analysisPending = new WeakSet()
 const translationPending = new WeakSet()
 const translationErrors = new WeakMap()
@@ -101,6 +104,7 @@ app.innerHTML = `
     <nav aria-label="Điều hướng chính">
       ${button('Phòng học', 'book-open', 'study', 'nav-item')}
       ${button('Thư viện bài hát', 'library-big', 'library', 'nav-item')}
+      ${button('Từ điển', 'book-search', 'dictionary', 'nav-item')}
       ${button('Ôn tập', 'rotate-ccw', 'review-hub', 'nav-item')}
       ${button('Từ đã lưu', 'bookmark', 'saved', 'nav-item')}
     </nav>
@@ -351,16 +355,21 @@ function navigate(view) {
     URL.revokeObjectURL(audioURL)
     audioURL = undefined
   }
+  if (screen === 'dictionary') {
+    clearTimeout(catalogTimer)
+    catalogRequest?.abort()
+  }
   screen = view
   app.classList.remove('nav-open')
   document.querySelector('.mobile-menu').setAttribute('aria-expanded', 'false')
-  document.querySelector('#crumb').textContent = { study: 'Phòng học', library: 'Thư viện bài hát', saved: 'Từ đã lưu', 'review-hub': 'Ôn tập' }[view]
+  document.querySelector('#crumb').textContent = { study: 'Phòng học', library: 'Thư viện bài hát', dictionary: 'Từ điển', saved: 'Từ đã lưu', 'review-hub': 'Ôn tập' }[view]
   for (const tab of app.querySelectorAll('.nav-item[data-action]')) {
     if (tab.dataset.action === view) tab.setAttribute('aria-current', 'page')
     else tab.removeAttribute('aria-current')
   }
   if (view === 'study') renderStudy()
   if (view === 'library') renderLibrary()
+  if (view === 'dictionary') renderCatalog()
   if (view === 'saved') renderSaved()
   if (view === 'review-hub') renderReviewHub()
 }
@@ -523,6 +532,7 @@ function paintWord() {
   const chars = [...word.text].filter(hasHan)
   box.innerHTML = `
     <div class="word-heading"><div class="label-with-icon">${icon('book-open')}<span>GIẢI NGHĨA TỪ</span></div>${iconButton(bookmarked ? 'Bỏ lưu từ' : 'Lưu từ', 'bookmark', 'bookmark', 'icon-button bookmark-button', `aria-pressed="${Boolean(bookmarked)}"`)}</div>
+    ${screen === 'dictionary' ? button('Về kết quả', 'arrow-left', 'catalog-back', 'text-button catalog-back') : ''}
     <div class="word-feature">
       <div class="featured-han" lang="zh">${esc(word.text)}</div>
       <div class="word-pronunciation"><span>${esc(word.pinyin)}</span>${iconButton('Nghe phát âm từ', 'volume-2', 'speak-word', 'icon-button sound-button')}${iconButton('Luyện phát âm từ', 'mic', 'practice-word', 'icon-button sound-button')}</div>
@@ -671,6 +681,101 @@ function renderLibrary() {
         ${iconButton('Mở bài học', 'arrow-up-right', 'open-lesson', 'icon-button', `data-index="${i}"`)}
       </article>`
     }).join('')}</div>`
+}
+
+const catalogOrders = [
+  ['relevance', 'Phù hợp nhất'], ['hsk-asc', 'HSK thấp → cao'], ['hsk-desc', 'HSK cao → thấp'],
+  ['pinyin-asc', 'Pinyin A → Z'], ['pinyin-desc', 'Pinyin Z → A'],
+  ['length-asc', 'Hán tự: ngắn → dài'], ['length-desc', 'Hán tự: dài → ngắn'],
+]
+const catalogCount = new Intl.NumberFormat('vi-VN')
+
+function renderCatalog() {
+  main.innerHTML = `<div class="page-intro"><h1>Từ điển</h1><p>Tra Hán tự, pinyin hoặc nghĩa. Lọc theo cấp HSK để tìm từ phù hợp với trình độ của cậu.</p></div>
+    <div class="study-grid catalog-grid">
+      <section class="card catalog-card" aria-label="Tra từ điển">
+        <form id="catalog-form" role="search">
+          <div class="saved-toolbar">
+            <label class="search-field">${icon('search')}<input id="catalog-query" type="search" maxlength="80" value="${esc(catalog.q)}" placeholder="Hán tự, pinyin, nghĩa Việt hoặc Anh" aria-label="Tìm từ trong từ điển"></label>
+            <button class="primary" type="submit">Tìm</button>
+          </div>
+          <div class="catalog-filters">
+            <label>Chuẩn HSK<select id="catalog-edition"><option value="3" ${catalog.edition === '3' ? 'selected' : ''}>HSK 3.0</option><option value="2" ${catalog.edition === '2' ? 'selected' : ''}>HSK 2.0</option></select></label>
+            <label>Cấp độ<select id="catalog-level"></select></label>
+            <label>Sắp xếp<select id="catalog-sort">${catalogOrders.map(([value, label]) => `<option value="${value}" ${catalog.sort === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+          </div>
+        </form>
+        <p id="catalog-status" class="muted catalog-status" role="status"></p>
+        <div id="catalog-results"></div>
+      </section>
+      <aside class="card word-card" id="word-card" aria-label="Giải nghĩa từ" tabindex="-1"></aside>
+    </div>`
+  paintCatalogLevels()
+  activeWord = catalog.selected
+  panelTab = 'meaning'
+  paintWord()
+  loadCatalog()
+}
+
+function paintCatalogLevels() {
+  const levels = ['1', '2', '3', '4', '5', '6', ...(catalog.edition === '3' ? ['7'] : [])]
+  if (catalog.level === '7' && catalog.edition === '2') catalog.level = 'all'
+  const select = main.querySelector('#catalog-level')
+  select.innerHTML = `<option value="all">Tất cả các cấp</option>${levels.map(level => `<option value="${level}">Cấp ${level === '7' ? '7–9' : level}</option>`).join('')}<option value="0">Chưa có trong HSK</option>`
+  select.value = catalog.level
+}
+
+function queueCatalogSearch(delay = 0) {
+  clearTimeout(catalogTimer)
+  catalogRequest?.abort()
+  catalog.q = main.querySelector('#catalog-query').value
+  catalog.page = 1
+  catalogTimer = setTimeout(loadCatalog, delay)
+}
+
+async function loadCatalog(focusResults = false) {
+  catalogRequest?.abort()
+  const request = new AbortController()
+  catalogRequest = request
+  const { q, edition, level, sort, page } = catalog
+  const status = main.querySelector('#catalog-status')
+  const box = main.querySelector('#catalog-results')
+  status.textContent = 'Đang tải kết quả…'
+  box.setAttribute('aria-busy', 'true')
+  try {
+    const params = new URLSearchParams({ q, edition, level, sort, page })
+    const response = await fetch(`/api/dictionary/search?${params}`, { signal: request.signal })
+    if (!response.ok) throw Error()
+    const data = await response.json()
+    if (request.signal.aborted) return
+    catalog.page = data.page
+    catalog.items = data.items
+    status.textContent = `${catalogCount.format(data.total)} mục từ`
+    box.innerHTML = data.items.length ? `<ul class="catalog-list">${data.items.map((item, i) => `<li>
+      <button class="catalog-result" type="button" data-action="catalog-word" data-index="${i}" aria-pressed="${activeWord?.text === item.text}">
+        <span class="catalog-spelling">${han(item.text)}${item.traditional ? `<small lang="zh">${esc(item.traditional)}</small>` : ''}</span>
+        <span class="catalog-reading">${esc(item.pinyin)}</span>
+        <span class="catalog-gloss">${item.gloss ? `${item.vietnamese ? '' : '<small>EN</small> '}${esc(item.gloss)}` : ''}</span>
+        ${item.level ? `<span class="hsk-badge">HSK ${item.level === 7 ? '7–9' : item.level}</span>` : ''}
+      </button></li>`).join('')}</ul>
+      ${data.pages > 1 ? `<nav class="catalog-pagination" aria-label="Trang kết quả">
+        ${button('Trang trước', 'arrow-left', 'catalog-page', 'secondary', `data-page="${data.page - 1}" ${data.page === 1 ? 'disabled' : ''}`)}
+        <span>Trang ${catalogCount.format(data.page)} / ${catalogCount.format(data.pages)}</span>
+        ${button('Trang sau', 'arrow-right', 'catalog-page', 'secondary', `data-page="${data.page + 1}" ${data.page === data.pages ? 'disabled' : ''}`)}
+      </nav>` : ''}` : '<p class="muted empty">Không tìm thấy từ phù hợp. Cậu thử từ khóa hoặc cấp HSK khác nhé.</p>'
+    if (focusResults) {
+      const target = box.querySelector('.catalog-result') ?? main.querySelector('#catalog-query')
+      target.focus({ preventScroll: true })
+      target.scrollIntoView({ block: 'nearest' })
+    }
+  } catch {
+    if (request.signal.aborted) return
+    status.textContent = 'Chưa tải được từ điển.'
+    catalog.items = []
+    box.innerHTML = button('Thử lại', 'rotate-ccw', 'catalog-retry', 'secondary')
+  } finally {
+    if (!request.signal.aborted) box.removeAttribute('aria-busy')
+  }
 }
 
 function renderSaved() {
@@ -1551,6 +1656,29 @@ reviewDialog.addEventListener('close', () => {
 
 const actions = {
   study: () => navigate('study'), library: () => navigate('library'), saved: () => navigate('saved'),
+  dictionary: () => navigate('dictionary'),
+  'catalog-word': element => {
+    const word = catalog.items[Number(element.dataset.index)]
+    if (!word) return
+    activeWord = catalog.selected = word
+    panelTab = 'meaning'
+    main.querySelectorAll('.catalog-result').forEach(row => row.setAttribute('aria-pressed', String(row === element)))
+    paintWord()
+    const detail = main.querySelector('#word-card')
+    detail.focus({ preventScroll: true })
+    detail.scrollIntoView({ block: 'nearest' })
+  },
+  'catalog-back': () => {
+    const target = main.querySelector('.catalog-result[aria-pressed="true"]') ?? main.querySelector('#catalog-query')
+    target.focus({ preventScroll: true })
+    target.scrollIntoView({ block: 'nearest' })
+  },
+  'catalog-page': element => {
+    clearTimeout(catalogTimer)
+    catalog.page = Number(element.dataset.page)
+    loadCatalog(true)
+  },
+  'catalog-retry': () => loadCatalog(true),
   'review-hub': () => navigate('review-hub'),
   account: () => openAuth(),
   'auth-mode': () => { authMode = authMode === 'login' ? 'register' : 'login'; paintAuth(); authDialog.querySelector('[name="username"]').focus() },
@@ -1631,8 +1759,29 @@ app.addEventListener('click', event => {
   event.preventDefault()
   actions[target.dataset.action](target)
 })
-app.addEventListener('input', event => { if (event.target.id === 'saved-search') updateSavedList() })
-app.addEventListener('change', event => { if (event.target.id === 'saved-hsk') updateSavedList() })
+app.addEventListener('submit', event => {
+  if (event.target.id !== 'catalog-form') return
+  event.preventDefault()
+  queueCatalogSearch()
+})
+app.addEventListener('input', event => {
+  if (event.target.id === 'saved-search') updateSavedList()
+  if (event.target.id === 'catalog-query' && !event.isComposing) queueCatalogSearch(300)
+})
+app.addEventListener('compositionend', event => {
+  if (event.target.id === 'catalog-query') queueCatalogSearch(300)
+})
+app.addEventListener('change', event => {
+  const { id, value } = event.target
+  if (id === 'saved-hsk') updateSavedList()
+  if (id === 'catalog-edition') {
+    catalog.edition = value
+    paintCatalogLevels()
+    queueCatalogSearch()
+  }
+  if (id === 'catalog-level') { catalog.level = value; queueCatalogSearch() }
+  if (id === 'catalog-sort') { catalog.sort = value; queueCatalogSearch() }
+})
 document.addEventListener('keydown', event => {
   if (screen !== 'study' || document.querySelector('dialog[open]') || event.altKey || event.ctrlKey || event.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) || event.target.isContentEditable) return
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
