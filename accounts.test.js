@@ -7,15 +7,13 @@ import { profileChanges } from './src/account.js'
 
 test('authenticated updates are account-scoped and logout revokes the cookie', async () => {
   const app = express()
-  app.set('trust proxy', 'loopback')
-  app.use('/account', accountRoutes({ dbPath: ':memory:', publicOrigin: 'https://msl.example.test', legacyOrigin: 'https://old.example.test' }))
+  app.use('/account', accountRoutes({ dbPath: ':memory:', publicOrigin: 'https://msl.example.test' }))
   const server = app.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const base = `http://127.0.0.1:${server.address().port}/account/`
-  const request = (path, { method = 'GET', body, cookie, username, browserOrigin = 'https://msl.example.test', host } = {}) =>
+  const request = (path, { method = 'GET', body, cookie, username, browserOrigin = 'https://msl.example.test' } = {}) =>
     fetch(base + path, { method, headers: {
       'X-Han-Ca': '1', Origin: browserOrigin,
-      ...(host && { 'X-Forwarded-Host': host }),
       ...(cookie && { Cookie: cookie }), ...(username && { 'X-Han-Ca-User': username }),
       ...(body && { 'Content-Type': 'application/json' }),
     }, body: body && JSON.stringify(body) })
@@ -39,8 +37,6 @@ test('authenticated updates are account-scoped and logout revokes the cookie', a
     assert.equal((await request('profile', patch)).status, 401)
     assert.equal((await request('profile', { ...patch, cookie: secondary })).status, 401)
     assert.equal((await request('profile', { ...patch, cookie, browserOrigin: 'https://other.example.test' })).status, 403)
-    assert.equal((await request('profile', { ...patch, cookie, browserOrigin: 'https://old.example.test' })).status, 403)
-    assert.equal((await request('profile', { ...patch, cookie, browserOrigin: 'https://old.example.test', host: 'old.example.test' })).status, 204)
     assert.equal((await request('profile', { ...patch, cookie })).status, 204)
     const mine = await (await request('session', { cookie })).json()
     const theirs = await (await request('session', { cookie: secondary })).json()

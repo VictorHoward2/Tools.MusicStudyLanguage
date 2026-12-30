@@ -9,7 +9,6 @@ module.exports = {
       PORT: '4176',
       GOOGLE_REDIRECT_URI: 'https://hanca.thichtuhoc.com/api/youtube/callback',
       MSL_PUBLIC_ORIGIN: 'https://hanca.thichtuhoc.com',
-      MSL_LEGACY_ORIGIN: 'https://msl.svg-2m.com',
       MSL_DATABASE_PATH: 'C:/ProgramData/MusicStudyLanguage/accounts.sqlite',
       MSL_SPEECH_PYTHON: 'C:/ProgramData/MusicStudyLanguage/speech-runtime/Scripts/python.exe',
       MSL_SPEECH_MODEL: 'C:/ProgramData/MusicStudyLanguage/whisper-tiny',

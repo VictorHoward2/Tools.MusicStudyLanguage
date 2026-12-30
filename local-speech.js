@@ -4,7 +4,6 @@ import { existsSync } from 'node:fs'
 import { constants, setPriority } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { publicOriginForRequest } from './request-origin.js'
 
 const modes = {
   file: { bytes: 24_000_000, timeout: 165_000, quota: 3 },
@@ -13,7 +12,7 @@ const modes = {
 }
 const han = /\p{Script=Han}/u
 
-export function localSpeech({ python, model, publicOrigin, legacyOrigin }) {
+export function localSpeech({ python, model, publicOrigin }) {
   const enabled = Boolean(python && model && existsSync(python) &&
     ['model.bin', 'config.json', 'tokenizer.json'].every(file => existsSync(join(model, file))))
   const router = express.Router()
@@ -36,7 +35,7 @@ export function localSpeech({ python, model, publicOrigin, legacyOrigin }) {
     const site = req.get('sec-fetch-site')
     const origin = req.get('origin')
     if (req.get('x-han-ca') !== '1' || (site && site !== 'same-origin') ||
-        (origin && origin !== publicOriginForRequest(req, publicOrigin, legacyOrigin))) return res.sendStatus(403)
+        (origin && origin !== (publicOrigin || `http://${req.get('host')}`))) return res.sendStatus(403)
     if (busy) return res.status(429).json({ error: 'busy' })
     const key = `${mode}:${req.ip}`
     const now = Date.now()

@@ -12,7 +12,6 @@ import { lookupVietnamese, parseCedict, parseVietnameseWiktionary } from './dict
 import { localSentenceTranslator, sentenceTranslator } from './sentence-translation.js'
 import { buildDictionarySearch, dictionarySearchOptions } from './dictionary-search.js'
 import hskData from './data/hsk-levels.json' with { type: 'json' }
-import { publicOriginForRequest } from './request-origin.js'
 
 try { process.loadEnvFile() } catch (error) { if (error.code !== 'ENOENT') throw error }
 
@@ -40,15 +39,14 @@ const require = createRequire(import.meta.url)
 
 app.disable('x-powered-by')
 const publicOrigin = process.env.MSL_PUBLIC_ORIGIN
-const legacyOrigin = process.env.MSL_LEGACY_ORIGIN
 if (publicOrigin) app.set('trust proxy', 'loopback')
-const speech = localSpeech({ python: process.env.MSL_SPEECH_PYTHON, model: process.env.MSL_SPEECH_MODEL, publicOrigin, legacyOrigin })
+const speech = localSpeech({ python: process.env.MSL_SPEECH_PYTHON, model: process.env.MSL_SPEECH_MODEL, publicOrigin })
 const translateSentence = sentenceTranslator({ local: localSentenceTranslator({
   python: process.env.MSL_TRANSLATION_PYTHON, model: process.env.MSL_TRANSLATION_MODEL,
 }) })
 let activeTranslations = 0
 app.use('/api/account', accountRoutes({
-  publicOrigin, legacyOrigin,
+  publicOrigin,
   dbPath: process.env.MSL_DATABASE_PATH || fileURLToPath(new URL('./.local/accounts.sqlite', import.meta.url)),
 }))
 app.use('/api', express.json({ limit: '16kb' }), (req, res, next) => {
@@ -107,13 +105,10 @@ app.get('/api/youtube/connect', (req, res) => {
   const video = req.query.video
   if (!youtube || typeof video !== 'string' || !videoPattern.test(video) || req.query.authorized !== 'yes') return res.sendStatus(400)
   const state = id()
-  const currentOrigin = publicOriginForRequest(req, publicOrigin, legacyOrigin)
-  const redirectUri = legacyOrigin && currentOrigin === legacyOrigin
-    ? new URL('/api/youtube/callback', legacyOrigin).href : oauth.redirect_uri
-  pending.set(state, { video, redirectUri, expires: Date.now() + 10 * minute })
+  pending.set(state, { video, expires: Date.now() + 10 * minute })
   res.cookie('yt_state', state, { ...cookie, maxAge: 10 * minute })
   const params = new URLSearchParams({
-    client_id: oauth.client_id, redirect_uri: redirectUri, state, response_type: 'code',
+    client_id: oauth.client_id, redirect_uri: oauth.redirect_uri, state, response_type: 'code',
     scope: 'https://www.googleapis.com/auth/youtube.force-ssl',
   })
   res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params}`)
@@ -129,7 +124,7 @@ app.get('/api/youtube/callback', async (req, res) => {
   try {
     const tokenResponse = await serviceFetch('https://oauth2.googleapis.com/token', {
       method: 'POST',
-      body: new URLSearchParams({ ...oauth, redirect_uri: request.redirectUri, code: req.query.code, grant_type: 'authorization_code' }),
+      body: new URLSearchParams({ ...oauth, code: req.query.code, grant_type: 'authorization_code' }),
     })
     const { access_token } = await tokenResponse.json()
     const headers = { Authorization: `Bearer ${access_token}` }

@@ -21,7 +21,7 @@ npm start
 
 ## Triển khai trên VPS
 
-Production chạy qua PM2 bằng `ecosystem.config.cjs`. Ứng dụng lắng nghe cổng nội bộ 4176, còn proxy của GeoData phục vụ HTTPS tại [hanca.thichtuhoc.com](https://hanca.thichtuhoc.com). Địa chỉ [msl.svg-2m.com](https://msl.svg-2m.com) vẫn phục vụ cùng cơ sở dữ liệu để người học có thể mở bài và tệp âm thanh đã lưu trong trình duyệt cũ. Phiên đăng nhập được lưu riêng theo tên miền. Các bài đã đồng bộ có thể mở lại bằng cùng tài khoản.
+Production chạy qua PM2 bằng `ecosystem.config.cjs`. Ứng dụng lắng nghe cổng nội bộ 4176, còn proxy của GeoData phục vụ HTTPS tại [hanca.thichtuhoc.com](https://hanca.thichtuhoc.com). Các bài đã đồng bộ từ tên miền cũ có thể mở lại bằng cùng tài khoản.
 
 ```sh
 npm ci
@@ -31,7 +31,7 @@ pm2 startOrRestart ecosystem.config.cjs
 pm2 save
 ```
 
-Khi bật Google OAuth trên VPS, đăng ký redirect URI `https://hanca.thichtuhoc.com/api/youtube/callback`. Nếu vẫn dùng OAuth ở tên miền cũ, đăng ký thêm `https://msl.svg-2m.com/api/youtube/callback`.
+Khi bật Google OAuth trên VPS, đăng ký redirect URI `https://hanca.thichtuhoc.com/api/youtube/callback`.
 
 ## Cách học
 
