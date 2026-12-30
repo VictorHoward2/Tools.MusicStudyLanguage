@@ -4,7 +4,7 @@ import '@fontsource/be-vietnam-pro/600.css'
 import '@fontsource/be-vietnam-pro/700.css'
 import '@fontsource-variable/playfair-display'
 import HanziWriter from 'hanzi-writer'
-import { sample, hasHan, tokensFor, grammarFor, parseLyrics, parseYouTube, timeLabel } from './lesson.js'
+import { sample, hasHan, toSimplified, tokensFor, grammarFor, parseLyrics, parseYouTube, timeLabel } from './lesson.js'
 import { audioFormat, audioLimit, loadAudio, saveAudio } from './audio.js'
 import { accountRequest, includeGuestData, profileFromState, startProfileSync, stateFromProfile } from './account.js'
 import { pronunciationMatch } from './pronunciation.js'
@@ -45,6 +45,8 @@ let clipEnd = null
 let transcription
 let microphone
 let speakingAttempt
+let lyricsSearchController
+let lyricsSelectController
 let practiceTarget
 let review
 let account
@@ -109,8 +111,19 @@ app.innerHTML = `
       <div class="modal-heading"><div><h2>Nhập bài hát</h2><p>Tạo bài học từ lời hoặc phụ đề tiếng Trung.</p></div>${iconButton('Đóng', 'x', 'close')}</div>
       <div class="dialog-tabs" aria-label="Nguồn bài hát">
         ${button('Dán lời hoặc nhập file', 'align-left', 'mode-manual', 'mode')}
+        ${button('Tìm lời bài hát', 'search', 'mode-search', 'mode')}
         ${button('Link YouTube', 'link-2', 'mode-youtube', 'mode')}
         ${button('Tệp âm thanh', 'headphones', 'mode-audio', 'mode')}
+      </div>
+      <div id="lyrics-search-fields" hidden>
+        <label class="field" for="lyrics-search-query">Tên bài hát hoặc ca sĩ</label>
+        <div class="lyrics-search-bar">
+          <input id="lyrics-search-query" name="lyricsQuery" type="search" maxlength="120" autocomplete="off" placeholder="Ví dụ: 十年人间 hoặc 李常超">
+          ${button('Tìm', 'search', 'lyrics-search', 'secondary')}
+        </div>
+        <label class="consent"><input type="checkbox" name="simplifyLyrics"> Chuyển sang giản thể khi chọn lời</label>
+        <p class="hint" id="lyrics-search-status" role="status">Nên nhập tên tiếng Trung hoặc ca sĩ. Dữ liệu do cộng đồng đóng góp trên LRCLIB.</p>
+        <ul class="lyrics-results" id="lyrics-results" aria-label="Kết quả tìm lời bài hát" hidden></ul>
       </div>
       <div id="audio-fields" hidden>
         <label class="field">Tệp âm thanh<input name="audio" type="file" accept=".mp3,.wav,.m4a,.flac,.ogg,.webm,.mp4"></label>
@@ -727,6 +740,7 @@ function playMediaLine() {
 
 function setImportTab(tab) {
   importTab = tab
+  document.querySelector('#lyrics-search-fields').hidden = tab !== 'search'
   document.querySelector('#youtube-fields').hidden = tab !== 'youtube'
   document.querySelector('#audio-fields').hidden = tab !== 'audio'
   document.querySelector('#audio-transcription').hidden = !config.localSpeech && !config.ai
@@ -801,6 +815,10 @@ async function addLesson(lines, video, title, file) {
   importDialog.close()
   importForm.reset()
   document.querySelector('#file-label').textContent = 'Chọn tệp TXT, SRT, VTT hoặc LRC'
+  const resultsBox = document.querySelector('#lyrics-results')
+  resultsBox.replaceChildren()
+  resultsBox.hidden = true
+  document.querySelector('#lyrics-search-status').textContent = 'Nên nhập tên tiếng Trung hoặc ca sĩ. Dữ liệu do cộng đồng đóng góp trên LRCLIB.'
   if (saved) toast('Đã thêm bài hát vào thư viện.')
   return true
 }
@@ -827,6 +845,118 @@ importForm.addEventListener('submit', event => {
 
 field('url').addEventListener('input', () => { updateYouTubeLink(); importError('') })
 field('lyrics').addEventListener('input', () => importError(''))
+field('lyricsQuery').addEventListener('keydown', event => {
+  if (event.key === 'Enter') { event.preventDefault(); searchLyrics() }
+})
+
+async function searchLyrics() {
+  const input = field('lyricsQuery')
+  const query = input.value.trim()
+  const status = document.querySelector('#lyrics-search-status')
+  const resultsBox = document.querySelector('#lyrics-results')
+  const searchButton = importForm.querySelector('[data-action="lyrics-search"]')
+  if (!query) {
+    status.textContent = 'Hãy nhập tên bài hát hoặc ca sĩ (nên dùng tiếng Trung).'
+    input.focus()
+    return
+  }
+  lyricsSearchController?.abort()
+  lyricsSelectController?.abort()
+  const controller = new AbortController()
+  lyricsSearchController = controller
+  searchButton.disabled = true
+  importError('')
+  status.textContent = 'Đang tìm lời trên LRCLIB…'
+  resultsBox.replaceChildren()
+  resultsBox.hidden = true
+  try {
+    const response = await fetch(`/api/lyrics/search?q=${encodeURIComponent(query)}`, { signal: controller.signal })
+    if (!response.ok) {
+      const detail = await response.json().catch(() => ({}))
+      throw new Error({
+        400: 'Từ khóa chưa hợp lệ (tối đa 120 ký tự).',
+        429: detail.error === 'upstream-quota'
+          ? 'LRCLIB đang giới hạn lượt truy vấn. Hãy đợi một chút rồi thử lại.'
+          : 'Cậu tìm hơi nhanh. Hãy đợi một chút rồi thử lại.',
+        504: 'LRCLIB phản hồi chậm. Hãy thử lại sau ít giây.',
+      }[response.status] ?? 'Chưa kết nối được với LRCLIB. Cậu vẫn có thể dán lời hoặc nhập tệp.')
+    }
+    const { results = [] } = await response.json()
+    if (controller.signal.aborted) return
+    if (!results.length) {
+      status.textContent = hasHan(query)
+        ? 'Chưa tìm thấy lời tiếng Trung phù hợp trên LRCLIB. Thử bớt từ khóa hoặc thêm tên ca sĩ.'
+        : 'Chưa tìm thấy. Hãy thử nhập tên bài bằng tiếng Trung hoặc tên ca sĩ (ví dụ: 十年人间).'
+      return
+    }
+    const scriptNames = { traditional: 'Phồn thể', simplified: 'Giản thể', mixed: 'Phồn/Giản' }
+    resultsBox.innerHTML = results.map(item => {
+      const meta = [item.artistName, Number.isFinite(item.duration) ? timeLabel(item.duration) : '', `${item.lineCount} câu`].filter(Boolean).join(' · ')
+      const scriptLabel = scriptNames[item.script] ?? ''
+      return `<li>
+        <div class="lyrics-result-meta">
+          <strong>${esc(item.trackName || 'Không rõ tên bài')}</strong>
+          <small>${esc(meta)}</small>
+          <div class="lyrics-badges">
+            <span class="lyrics-badge ${item.hasSynced ? 'synced' : ''}">${item.hasSynced ? 'Có mốc LRC' : 'Lời thường'}</span>
+            ${scriptLabel ? `<span class="lyrics-badge">${scriptLabel}</span>` : ''}
+          </div>
+        </div>
+        ${button('Chọn bản này', 'download', 'pick-lyrics', 'secondary', `data-id="${esc(item.id)}"`)}
+      </li>`
+    }).join('')
+    resultsBox.hidden = false
+    status.textContent = `Tìm thấy ${results.length} bản từ LRCLIB. Bấm "Chọn bản này" để nạp lời và kiểm tra lại.`
+  } catch (error) {
+    if (!controller.signal.aborted) status.textContent = error.message || 'Chưa tìm được lời bài hát. Hãy thử lại.'
+  } finally {
+    if (lyricsSearchController === controller) {
+      lyricsSearchController = undefined
+      searchButton.disabled = false
+    }
+  }
+}
+
+async function pickLyrics(id, control) {
+  if (!id) return
+  if (microphone || transcription) return importError('Hãy đợi nhận dạng xong hoặc dừng micro trước khi nạp lời.')
+  lyricsSelectController?.abort()
+  const controller = new AbortController()
+  lyricsSelectController = controller
+  const label = control.querySelector('span')
+  const prevText = label.textContent
+  for (const btn of importForm.querySelectorAll('[data-action="pick-lyrics"]')) btn.disabled = true
+  label.textContent = 'Đang tải…'
+  importError('')
+  try {
+    const response = await fetch(`/api/lyrics/${encodeURIComponent(id)}`, { signal: controller.signal })
+    if (!response.ok) {
+      throw new Error({
+        404: 'Không còn tìm thấy bản lời này trên LRCLIB.',
+        422: 'Bản này chưa có lời tiếng Trung hợp lệ.',
+        429: 'Cậu tải hơi nhanh. Hãy đợi một chút rồi thử lại.',
+        504: 'LRCLIB phản hồi chậm. Hãy thử lại sau ít giây.',
+      }[response.status] ?? 'Chưa tải được lời bài hát. Hãy thử chọn bản khác.')
+    }
+    const data = await response.json()
+    if (controller.signal.aborted || !importDialog.open) return
+    const text = field('simplifyLyrics').checked ? toSimplified(data.lyrics) : data.lyrics
+    field('lyrics').value = text
+    if (data.trackName) field('title').value = data.trackName.slice(0, 90)
+    field('lyrics').focus()
+    toast(data.format === 'lrc'
+      ? 'Đã nạp lời có mốc LRC. Cậu có thể gắn thêm nhạc/YouTube rồi bắt đầu học.'
+      : 'Đã nạp lời bài hát. Cậu có thể kiểm tra lại trước khi bắt đầu học.')
+  } catch (error) {
+    if (!controller.signal.aborted) importError(error.message || 'Chưa tải được lời bài hát.')
+  } finally {
+    if (lyricsSelectController === controller) {
+      lyricsSelectController = undefined
+      label.textContent = prevText
+      for (const btn of importForm.querySelectorAll('[data-action="pick-lyrics"]')) btn.disabled = false
+    }
+  }
+}
 
 async function transcribe() {
   if (transcription || (!config.localSpeech && !config.ai)) return
@@ -997,6 +1127,8 @@ async function dictate() {
 
 importDialog.addEventListener('close', () => {
   transcription?.abort()
+  lyricsSearchController?.abort()
+  lyricsSelectController?.abort()
   if (microphone) {
     const instance = microphone
     try { instance.abort() } finally { instance.onend?.() }
@@ -1236,7 +1368,8 @@ const actions = {
   menu: () => document.querySelector('.mobile-menu').setAttribute('aria-expanded', String(app.classList.toggle('nav-open'))),
   help: () => document.querySelector('#help-dialog').showModal(),
   import: openImport, close: element => element.closest('dialog').close(),
-  'mode-manual': () => setImportTab('manual'), 'mode-youtube': () => setImportTab('youtube'), 'mode-audio': () => setImportTab('audio'), 'youtube-connect': connect, transcribe,
+  'mode-manual': () => setImportTab('manual'), 'mode-search': () => setImportTab('search'), 'mode-youtube': () => setImportTab('youtube'), 'mode-audio': () => setImportTab('audio'), 'youtube-connect': connect, transcribe,
+  'lyrics-search': searchLyrics, 'pick-lyrics': element => pickLyrics(element.dataset.id, element),
   microphone: dictate,
   prev: () => changeLine(index - 1, 'prev'), next: () => changeLine(index + 1, 'next'),
   jump: element => changeLine(Number(element.dataset.index), 'jump'),

@@ -17,6 +17,7 @@ export const sample = {
 
 const segmenter = new Intl.Segmenter('zh', { granularity: 'word' })
 const simplify = Converter({ from: 't', to: 'cn' })
+export const toSimplified = text => simplify(text)
 export const hasHan = text => /\p{Script=Han}/u.test(text)
 
 const localWords = {

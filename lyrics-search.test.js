@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { test } from 'node:test'
+import express from 'express'
+import {
+  detectScript,
+  extractLyrics,
+  lyricsRoutes,
+  normalizeSearchResults,
+  validateLyricsQuery,
+  validateTrackId,
+} from './lyrics-search.js'
+
+test('validates lyrics queries and LRCLIB track IDs', () => {
+  assert.equal(validateLyricsQuery('  十年人间  '), '十年人间')
+  assert.equal(validateLyricsQuery(''), null)
+  assert.equal(validateLyricsQuery('   '), null)
+  assert.equal(validateLyricsQuery('a'.repeat(121)), null)
+  assert.equal(validateLyricsQuery(123), null)
+
+  assert.equal(validateTrackId('26629371'), '26629371')
+  assert.equal(validateTrackId(26629371), '26629371')
+  assert.equal(validateTrackId('0'), null)
+  assert.equal(validateTrackId('12abc'), null)
+  assert.equal(validateTrackId('../etc'), null)
+})
+
+test('detects simplified vs traditional Chinese text', () => {
+  assert.equal(detectScript('月光轻轻落在河面上\n晚风吹过安静的小路'), 'simplified')
+  assert.equal(detectScript('時間設下的迷藏\n肆意流淌'), 'traditional')
+  assert.equal(detectScript('hello world'), 'unknown')
+})
+
+test('filters, deduplicates, and sorts LRCLIB search results', () => {
+  const sampleItems = [
+    { id: 1, trackName: 'Instrumental', artistName: 'A', instrumental: true, syncedLyrics: '[00:01.00]月光' },
+    { id: 2, trackName: 'English Only', artistName: 'B', plainLyrics: 'Moonlight over the river' },
+    { id: 3, trackName: '十年人间', artistName: '李常超', duration: 277, plainLyrics: '月光\n晚风\n远方' },
+    { id: 4, trackName: '十年人间 (cut)', artistName: '李常超', duration: 120, syncedLyrics: '[00:26.00]月光\n[00:32.00]晚风' },
+    { id: 5, trackName: '十年人间', artistName: '李常超', duration: 277, syncedLyrics: '[00:26.00]月光\n[00:32.00]晚风' },
+    { id: 6, trackName: '盗墓笔记·十年人间', artistName: '郭聪明', duration: 276, syncedLyrics: '[00:30.00]月光\n[00:33.00]晚风\n[00:36.00]远方' },
+  ]
+  const results = normalizeSearchResults(sampleItems, '十年人间')
+  assert.deepEqual(results.map(item => item.id), ['5', '6', '3'])
+  assert.equal(results[0].duration, 277)
+  assert.equal(results[0].hasSynced, true)
+  assert.equal(results[0].lineCount, 2)
+  assert.equal(results[2].hasSynced, false)
+})
+
+test('extracts synced lyrics when present and falls back to plain lyrics', () => {
+  assert.deepEqual(extractLyrics({
+    id: 10, trackName: 'Song', artistName: 'Singer', duration: 200.4,
+    syncedLyrics: '[00:01.00]你好\n[00:03.00]世界', plainLyrics: '你好\n世界',
+  }), {
+    id: '10', trackName: 'Song', artistName: 'Singer', albumName: '', duration: 200,
+    format: 'lrc', lyrics: '[00:01.00]你好\n[00:03.00]世界', script: 'simplified', source: 'lrclib',
+  })
+  assert.equal(extractLyrics({ id: 11, plainLyrics: '你好\n世界' }).format, 'plain')
+  assert.equal(extractLyrics({ id: 12, instrumental: true, syncedLyrics: '[00:01.00]你好' }), null)
+  assert.equal(extractLyrics({ id: 13, plainLyrics: 'No Han characters' }), null)
+})
+
+test('lyrics proxy routes validate input, cache responses, and handle upstream errors', async () => {
+  let calls = 0
+  const fakeFetch = async url => {
+    calls++
+    if (url.includes('/search?q=')) {
+      return new Response(JSON.stringify([
+        { id: 99, trackName: '月光', artistName: 'Tester', duration: 180, syncedLyrics: '[00:05.00]月光落在河面上' },
+      ]), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+    if (url.endsWith('/get/99')) {
+      return new Response(JSON.stringify({
+        id: 99, trackName: '月光', artistName: 'Tester', duration: 180, syncedLyrics: '[00:05.00]月光落在河面上',
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+    if (url.endsWith('/get/404')) return new Response('', { status: 404 })
+    if (url.endsWith('/get/422')) {
+      return new Response(JSON.stringify({ id: 422, plainLyrics: 'English only' }), { status: 200 })
+    }
+    return new Response('', { status: 500 })
+  }
+
+  const app = express()
+  app.use('/api/lyrics', lyricsRoutes({ fetchImpl: fakeFetch }))
+  const server = app.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const base = `http://127.0.0.1:${server.address().port}/api/lyrics`
+  try {
+    assert.equal((await fetch(`${base}/search?q=`)).status, 400)
+    assert.equal((await fetch(`${base}/abc`)).status, 400)
+
+    const firstSearch = await (await fetch(`${base}/search?q=${encodeURIComponent('月光')}`)).json()
+    const cachedSearch = await (await fetch(`${base}/search?q=${encodeURIComponent('月光')}`)).json()
+    assert.equal(firstSearch.results.length, 1)
+    assert.equal(firstSearch.results[0].id, '99')
+    assert.deepEqual(cachedSearch, firstSearch)
+    assert.equal(calls, 1)
+
+    const track = await (await fetch(`${base}/99`)).json()
+    assert.equal(track.format, 'lrc')
+    assert.equal(track.source, 'lrclib')
+    assert.equal(calls, 2)
+
+    assert.equal((await fetch(`${base}/404`)).status, 404)
+    assert.equal((await fetch(`${base}/422`)).status, 422)
+    assert.equal((await fetch(`${base}/500`)).status, 502)
+  } finally {
+    server.closeAllConnections()
+    await new Promise(resolve => server.close(resolve))
+  }
+})

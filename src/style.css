@@ -220,6 +220,18 @@ dialog::backdrop { background: #142d27a0; }
 .youtube-fallback p { color: #4b695a; font-size: 11px; line-height: 1.55; }
 .youtube-fallback a { min-height: 32px; padding-block: 6px; text-decoration: none; }
 .youtube-fallback code { font-size: 11px; }
+.lyrics-search-bar { display: flex; align-items: center; gap: 7px; margin-top: 6px; }
+.lyrics-search-bar input { flex: 1; min-width: 0; border: 1px solid #dce6dc; border-radius: 7px; padding: 9px; color: #274e41; background: #fff; font-size: 12px; }
+.lyrics-search-bar button { flex-shrink: 0; }
+.lyrics-results { list-style: none; padding: 0; margin: 9px 0 0; max-height: 220px; overflow-y: auto; display: grid; gap: 7px; }
+.lyrics-results li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 11px; border: 1px solid #dce7da; border-radius: 8px; background: #f8faf5; }
+.lyrics-result-meta { min-width: 0; flex: 1; display: grid; gap: 3px; }
+.lyrics-result-meta strong { color: #284b3e; font-size: 12px; overflow-wrap: anywhere; }
+.lyrics-result-meta small { color: var(--subtle); font-size: 10.5px; overflow-wrap: anywhere; }
+.lyrics-badges { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+.lyrics-badge { display: inline-flex; padding: 2px 6px; border-radius: 4px; background: #ecefe7; color: #4b695a; font-size: 9.5px; font-weight: 600; }
+.lyrics-badge.synced { background: #e3f0e4; color: #275944; }
+.lyrics-results button { flex-shrink: 0; min-height: 33px; padding: 6px 10px; font-size: 11px; }
 .microphone-tools { margin-top: 9px; }
 .microphone-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .microphone-controls select { min-height: 36px; max-width: 100%; padding: 6px; border: 1px solid #dce6dc; border-radius: 7px; color: #355c4b; background: #fff; font-size: 11px; }

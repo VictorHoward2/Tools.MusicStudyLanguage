@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { accountRoutes } from './accounts.js'
 import { localSpeech } from './local-speech.js'
+import { lyricsRoutes } from './lyrics-search.js'
 
 try { process.loadEnvFile() } catch (error) { if (error.code !== 'ENOENT') throw error }
 
@@ -59,6 +60,7 @@ for (const row of rawDictionary.split('\n')) {
 }
 
 app.use('/api/speech', speech.router)
+app.use('/api/lyrics', lyricsRoutes())
 app.get('/api/config', (_req, res) => res.json({ youtube, ai, localSpeech: speech.enabled }))
 app.get('/api/dictionary', (req, res) => {
   const word = typeof req.query.word === 'string' ? req.query.word : ''
