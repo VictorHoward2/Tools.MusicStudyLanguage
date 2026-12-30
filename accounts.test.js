@@ -17,9 +17,10 @@ test('authenticated updates are account-scoped and logout revokes the cookie', a
       ...(cookie && { Cookie: cookie }), ...(username && { 'X-Han-Ca-User': username }),
       ...(body && { 'Content-Type': 'application/json' }),
     }, body: body && JSON.stringify(body) })
-  const create = username => request('register', { method: 'POST', body: { username, password: 'test fixture only 123' } })
+  const create = (username, password = 'test1234') => request('register', { method: 'POST', body: { username, password } })
   try {
     assert.equal((await request('session')).status, 401)
+    assert.equal((await create('account-one', 'test123')).status, 400)
     const first = await create('account-one')
     assert.equal(first.status, 200)
     const setCookie = first.headers.get('set-cookie')

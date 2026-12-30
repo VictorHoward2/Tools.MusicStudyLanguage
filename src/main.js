@@ -265,8 +265,8 @@ function paintAuth() {
   if (authMode === 'activate') {
     authDialog.innerHTML = `<form id="auth-form"><div class="modal-heading"><div><h2 id="auth-title">Kích hoạt tài khoản</h2>
       <p>Đặt mật khẩu để bắt đầu dùng tài khoản Hán Ca của cậu.</p></div>${iconButton('Đóng', 'x', 'close')}</div>
-      <label class="field">Mật khẩu mới<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>
-      <p class="hint">Mật khẩu cần ít nhất 12 ký tự.</p><p class="form-error" id="auth-error" role="alert" hidden></p>
+      <label class="field">Mật khẩu mới<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="256" required></label>
+      <p class="hint">Mật khẩu cần ít nhất 8 ký tự.</p><p class="form-error" id="auth-error" role="alert" hidden></p>
       <div class="modal-actions"><button class="primary" type="submit">Kích hoạt</button></div></form>`
     return
   }
@@ -282,8 +282,8 @@ function paintAuth() {
     : `<form id="auth-form">
       <div class="modal-heading"><div><h2 id="auth-title">${registering ? 'Tạo tài khoản' : 'Đăng nhập'}</h2><p>Lưu từ, tiến độ và thẻ ôn để mở lại trên thiết bị khác.</p></div>${iconButton('Đóng', 'x', 'close')}</div>
       <label class="field">Tên đăng nhập<input name="username" autocomplete="username" maxlength="32" minlength="3" required ${account ? `value="${esc(account.username)}" readonly` : ''}></label>
-      <label class="field">Mật khẩu<input name="password" type="password" autocomplete="${registering ? 'new-password' : 'current-password'}" ${registering ? 'minlength="12"' : ''} maxlength="256" required></label>
-      ${registering ? '<p class="hint">Tên gồm 3–32 ký tự, dùng chữ a–z, số, dấu chấm, gạch ngang hoặc gạch dưới. Mật khẩu tối thiểu 12 ký tự.</p>' : ''}
+      <label class="field">Mật khẩu<input name="password" type="password" autocomplete="${registering ? 'new-password' : 'current-password'}" ${registering ? 'minlength="8"' : ''} maxlength="256" required></label>
+      ${registering ? '<p class="hint">Tên gồm 3–32 ký tự, dùng chữ a–z, số, dấu chấm, gạch ngang hoặc gạch dưới. Mật khẩu tối thiểu 8 ký tự.</p>' : ''}
       ${hasGuestData ? '<label class="consent"><input name="transfer" type="checkbox"> Chép bài, tiến độ và từ đã lưu từ trình duyệt này vào tài khoản.</label>' : ''}
       <p class="form-error" id="auth-error" role="alert" hidden></p>
       <div class="modal-actions">${account ? '' : button(registering ? 'Đã có tài khoản' : 'Tạo tài khoản', '', 'auth-mode', 'secondary')}<button class="primary" type="submit">${registering ? 'Đăng ký' : 'Đăng nhập'}</button></div>
@@ -331,7 +331,7 @@ authDialog.addEventListener('submit', async event => {
   } catch (error) {
     if (mode === 'activate') {
       authError({
-        400: 'Mật khẩu cần ít nhất 12 ký tự và tối đa 256 byte.',
+        400: 'Mật khẩu cần ít nhất 8 ký tự và tối đa 256 byte.',
         403: 'Trang không gửi được yêu cầu kích hoạt. Cậu hãy mở lại liên kết trên hanca.thichtuhoc.com rồi thử lại.',
         404: 'Liên kết đã dùng hoặc hết hạn. Nếu vừa đặt mật khẩu, hãy thử đăng nhập bằng mật khẩu đó.',
         429: 'Có quá nhiều lần thử. Cậu đợi một lúc rồi thử lại nhé.',

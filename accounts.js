@@ -247,7 +247,7 @@ export function accountRoutes({ dbPath, publicOrigin, admins = [] }) {
       const username = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : ''
       const password = req.body?.password
       if (!usernamePattern.test(username) || typeof password !== 'string' ||
-        Buffer.byteLength(password) > 256 || (register ? [...password].length < 12 : !password)) return res.sendStatus(400)
+        Buffer.byteLength(password) > 256 || (register ? [...password].length < 8 : !password)) return res.sendStatus(400)
       const ip = req.ip
       if (running >= 2 || !consume(`login:ip:${ip}`, 24, 15 * minute) ||
         !consume(`login:user:${username}`, 10, 15 * minute) ||
@@ -271,7 +271,7 @@ export function accountRoutes({ dbPath, publicOrigin, admins = [] }) {
   router.post('/activate', smallJson, async (req, res) => {
     const { token, password } = req.body ?? {}
     if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token) || typeof password !== 'string' ||
-      [...password].length < 12 || Buffer.byteLength(password) > 256) return res.sendStatus(400)
+      [...password].length < 8 || Buffer.byteLength(password) > 256) return res.sendStatus(400)
     if (running >= 2 || !consume(`activate:${req.ip}`, 12, 15 * minute)) return res.sendStatus(429)
     const tokenHash = digest(token)
     const account = byActivation.get(tokenHash, Date.now())
