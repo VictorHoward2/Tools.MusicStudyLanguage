@@ -79,7 +79,12 @@ main { max-width: 1480px; margin-inline: auto; padding: 29px clamp(20px, 3.3vw, 
 .hero-meta i { width: 4px; height: 4px; border-radius: 50%; background: #789c87; }
 
 .study-grid { display: grid; grid-template-columns: minmax(0, 1.84fr) minmax(268px, 1fr); gap: 22px; align-items: start; margin-top: 22px; }
-.lesson-column { display: grid; min-width: 0; gap: 17px; }
+.lesson-grid { grid-template-areas: "sentence word" "meaning word" "grammar word" "playlist word"; }
+.lesson-grid .sentence-card { grid-area: sentence; }
+.lesson-grid .word-card { grid-area: word; }
+.sentence-meaning-card { grid-area: meaning; }
+.grammar-card { grid-area: grammar; }
+.playlist-card { grid-area: playlist; }
 .card { min-width: 0; border: 1px solid #e1e7dd; border-radius: 14px; background: var(--paper); box-shadow: 0 2px 4px #29443405; }
 .card-top, .word-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .card-top { margin: 20px 23px 12px; }
@@ -101,9 +106,6 @@ main { max-width: 1480px; margin-inline: auto; padding: 29px clamp(20px, 3.3vw, 
 .token > span { font-size: clamp(23px, 2.34vw, 35px); line-height: 1.23; font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
 .token > small { color: #617d6c; font-size: 10px; white-space: nowrap; }
 .punctuation { color: #466156; overflow-wrap: anywhere; }
-.translation { margin-top: 16px; display: flex; justify-content: space-between; align-items: center; gap: 8px; color: #536a5c; font-size: 12px; line-height: 1.6; }
-.translation > div { display: flex; align-items: center; gap: 8px; }
-.translation svg { width: 15px; height: 15px; color: #69917e; }
 .mini { width: 26px; min-height: 26px; height: 26px; border-color: transparent; }
 .listen-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 15px; }
 .listen { min-height: 33px; padding: 6px 10px; }
@@ -163,7 +165,10 @@ main { max-width: 1480px; margin-inline: auto; padding: 29px clamp(20px, 3.3vw, 
 .stroke-actions > button { padding-inline: 8px; font-size: 10px; }
 .stroke-actions svg { width: 13px; height: 13px; }
 
-.grammar-card, .playlist-card { padding: 18px 22px; }
+.sentence-meaning-card, .grammar-card, .playlist-card { padding: 18px 22px; }
+.sentence-meaning-card .section-title .mini { margin-left: auto; }
+.sentence-meaning-body p:first-child { margin-top: 10px; }
+.sentence-meaning-text { color: #254e40; line-height: 1.65; overflow-wrap: anywhere; }
 .section-title { display: flex; align-items: center; gap: 11px; }
 .section-icon { flex-shrink: 0; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 9px; }
 .section-icon.peach { color: #916347; background: #f5e9dc; }
@@ -306,12 +311,7 @@ input[type="checkbox"] { accent-color: #286451; }
   .hero-han { font-size: 17px; }
   .hero-meta { margin-top: 12px; }
   .study-grid { grid-template-columns: 1fr; margin-top: 13px; gap: 13px; }
-  .study-grid:has(.sentence-card) { grid-template-areas: "sentence" "word" "grammar" "playlist"; }
-  .lesson-column { display: contents; }
-  .sentence-card { grid-area: sentence; }
-  .grammar-card { grid-area: grammar; }
-  .playlist-card { grid-area: playlist; }
-  .study-grid:has(.sentence-card) .word-card { grid-area: word; }
+  .lesson-grid { grid-template-areas: "sentence" "word" "meaning" "grammar" "playlist"; }
   .word-card { position: static; }
   .sentence-actions { padding-inline: 9px; }
   .sentence-actions > button { font-size: 10px; gap: 3px; padding-inline: 6px; }
@@ -320,7 +320,7 @@ input[type="checkbox"] { accent-color: #286451; }
   .token { padding-inline: 4px; }
   .token > span { font-size: 25px; }
   .token > small { font-size: 9px; }
-  .grammar-card, .playlist-card { padding-inline: 14px; }
+  .sentence-meaning-card, .grammar-card, .playlist-card { padding-inline: 14px; }
   .word-feature { padding-block: 11px; }
   .featured-han { font-size: 42px; }
 }

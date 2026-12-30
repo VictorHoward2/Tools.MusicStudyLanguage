@@ -29,7 +29,11 @@ test('authenticated updates are account-scoped and logout revokes the cookie', a
     const cookie = setCookie.split(';')[0]
     const second = await create('account-two')
     const secondary = second.headers.get('set-cookie').split(';')[0]
-    const patch = { method: 'PATCH', username: 'account-one', body: { completed: { 'moon-river:0': true } } }
+    const sentenceMeaning = { text: 'Ngày mai gặp ở thư viện.', source: 'english-pivot' }
+    const patch = { method: 'PATCH', username: 'account-one', body: {
+      completed: { 'moon-river:0': true },
+      lessons: { practice: { id: 'practice', title: 'Câu luyện tập', lines: [{ text: '明天在图书馆见。', sentenceMeaning }] } },
+    } }
     assert.equal((await request('profile', patch)).status, 401)
     assert.equal((await request('profile', { ...patch, cookie: secondary })).status, 401)
     assert.equal((await request('profile', { ...patch, cookie, browserOrigin: 'https://other.example.test' })).status, 403)
@@ -37,7 +41,9 @@ test('authenticated updates are account-scoped and logout revokes the cookie', a
     const mine = await (await request('session', { cookie })).json()
     const theirs = await (await request('session', { cookie: secondary })).json()
     assert.deepEqual(mine.profile.completed, { 'moon-river:0': true })
+    assert.deepEqual(mine.profile.lessons.practice.lines[0].sentenceMeaning, sentenceMeaning)
     assert.deepEqual(theirs.profile.completed, {})
+    assert.deepEqual(theirs.profile.lessons, {})
     assert.equal((await request('logout', { method: 'POST', cookie, username: 'account-one' })).status, 204)
     assert.equal((await request('session', { cookie })).status, 401)
   } finally {

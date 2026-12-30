@@ -41,6 +41,13 @@ let lookupHsk
 let hskBand = () => ''
 let hskLoadFailed = false
 const analysisPending = new WeakSet()
+const translationPending = new WeakSet()
+const translationErrors = new WeakMap()
+const sentenceSources = {
+  'direct-api': 'MyMemory · dịch trực tiếp Trung → Việt',
+  'english-pivot': 'MyMemory · dịch qua tiếng Anh trung gian',
+  'local-model': 'OPUS-MT · dịch trực tiếp trên máy chủ Hán Ca',
+}
 let strokeWriters = []
 let strokeVersion = 0
 let audioURL
@@ -372,13 +379,12 @@ function renderStudy() {
     </section>
     ${lesson.video ? `<section class="video-card" aria-label="Video YouTube"><div id="video-target"></div><div class="video-toolbar">${button('Mở video tại đây', 'play', 'video', 'secondary')}<a href="https://www.youtube.com/watch?v=${esc(lesson.video)}" target="_blank" rel="noopener noreferrer">Xem trên YouTube ${icon('arrow-up-right')}</a></div></section>` : ''}
     ${lesson.audio ? '<section class="video-card audio-card" aria-label="Tệp âm thanh"><audio id="lesson-audio" controls preload="metadata"></audio><p class="hint" id="audio-status" role="status">Đang mở tệp âm thanh…</p></section>' : ''}
-    <div class="study-grid">
-      <div class="lesson-column">
-        <section class="card sentence-card" id="sentence-card" aria-label="Học từng câu"></section>
-        <section class="card grammar-card" id="grammar-card"></section>
-        <section class="card playlist-card" id="playlist-card"></section>
-      </div>
+    <div class="study-grid lesson-grid">
+      <section class="card sentence-card" id="sentence-card" aria-label="Học từng câu"></section>
       <aside class="card word-card" id="word-card" aria-label="Giải nghĩa từ"></aside>
+      <section class="card sentence-meaning-card" id="sentence-meaning-card" aria-labelledby="sentence-meaning-title"></section>
+      <section class="card grammar-card" id="grammar-card"></section>
+      <section class="card playlist-card" id="playlist-card"></section>
     </div>`
   renderLine()
   if (lesson.audio) attachAudio(lesson)
@@ -403,7 +409,6 @@ function renderLine() {
         if (!word.selectable) return /^\s+$/u.test(word.text) ? ' ' : `<span class="punctuation">${esc(word.text)}</span>`
         return `<button class="token" type="button" data-action="word" data-index="${i}" aria-pressed="${i === wordIndex}">${han(word.text)}${showPinyin ? `<small>${esc(word.pinyin)}</small>` : ''}</button>`
       }).join('')}</div>
-      ${translationHTML(line)}
       <div class="listen-actions">${button('Nghe phát âm', 'volume-2', 'speak-line', 'secondary listen')}
         ${button('Luyện nói', 'mic', 'practice-line', 'secondary listen')}
         ${(lesson.video || lesson.audio) && Number.isFinite(line.start) ? button('Nghe đoạn hát', 'play', 'media-line', 'secondary listen') : ''}</div>
@@ -413,15 +418,62 @@ function renderLine() {
       ${button(done ? 'Đã học' : 'Đánh dấu đã học', 'check', 'done', 'text-button done-button', `aria-pressed="${done}"`)}
       ${button('Câu tiếp', 'arrow-right', 'next', 'primary next', index === total - 1 ? 'disabled' : '')}
     </div>`
+  renderSentenceMeaning()
   renderGrammar()
   renderPlaylist()
   renderWord()
 }
 
-function translationHTML(line) {
-  const translation = line.analysis?.translation ?? line.translation
-  if (!translation) return ''
-  return `<div class="translation"><div>${icon('languages')} ${showTranslation ? esc(translation) : 'Đã ẩn bản dịch'}</div>${iconButton(showTranslation ? 'Ẩn bản dịch' : 'Hiện bản dịch', showTranslation ? 'eye-off' : 'eye', 'toggle-translation', 'icon-button mini')}</div>`
+function meaningFor(line) {
+  if (line.sentenceMeaning) return line.sentenceMeaning.text
+  return line.translation || line.analysis?.translation
+}
+
+function renderSentenceMeaning() {
+  const line = lesson.lines[index]
+  const meaning = meaningFor(line)
+  const source = line.sentenceMeaning ? sentenceSources[line.sentenceMeaning.source] :
+    line.translation ? 'Chú giải của Hán Ca' : 'OpenAI · bản dịch từ phần phân tích'
+  const pending = translationPending.has(line)
+  const error = translationErrors.get(line)
+  document.querySelector('#sentence-meaning-card').innerHTML = `
+    <div class="section-title"><span class="section-icon mint">${icon('languages')}</span><div><h2 id="sentence-meaning-title">Giải nghĩa câu</h2></div>
+      ${meaning ? iconButton(showTranslation ? 'Ẩn bản dịch' : 'Hiện bản dịch', showTranslation ? 'eye-off' : 'eye', 'toggle-translation', 'icon-button mini') : ''}</div>
+    <div class="sentence-meaning-body" role="status">
+      ${meaning && showTranslation ? `<p class="sentence-meaning-text">${esc(meaning)}</p><p class="muted">${esc(source || '')}</p>` : ''}
+      ${meaning && !showTranslation ? '<p class="muted">Đã ẩn bản dịch.</p>' : ''}
+      ${pending ? '<p class="muted">Đang dịch câu này…</p>' : ''}
+      ${error ? `<p class="muted">${esc(error)}</p>` : ''}
+    </div>
+    ${!line.sentenceMeaning && !line.translation && !pending ? `<div class="analysis-action">${button(error ? 'Thử dịch lại' : 'Dịch câu này', 'languages', 'translate-sentence', 'secondary')}<small>Gửi câu đang học tới MyMemory để dịch.</small></div>` : ''}`
+}
+
+async function requestSentenceMeaning() {
+  const line = lesson.lines[index]
+  if (translationPending.has(line)) return
+  const isCurrent = () => screen === 'study' && lesson.lines[index] === line
+  translationPending.add(line)
+  translationErrors.delete(line)
+  renderSentenceMeaning()
+  try {
+    const response = await fetch('/api/sentence-translation', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: line.text }),
+      signal: AbortSignal.timeout(23_000),
+    })
+    if (!response.ok) {
+      translationErrors.set(line, response.status === 429 ? 'Đang có nhiều lượt dịch. Cậu đợi một chút rồi thử lại nhé.' :
+        response.status === 400 ? 'Câu này cần có Hán tự và dài tối đa 240 ký tự.' : 'Chưa dịch được câu này. Cậu có thể thử lại.')
+      return
+    }
+    line.sentenceMeaning = await response.json()
+    if (isCurrent()) showTranslation = true
+    persist()
+  } catch {
+    translationErrors.set(line, 'Chưa dịch được câu này. Cậu có thể thử lại.')
+  } finally {
+    translationPending.delete(line)
+    if (isCurrent()) renderSentenceMeaning()
+  }
 }
 
 function renderGrammar() {
@@ -1448,11 +1500,12 @@ function renderReview() {
 function reviewAnswer(card) {
   const reading = card.source ? tokensFor(card).map(word => word.pinyin || word.text).join(' ') : card.pinyin
   const meaning = card.source
-    ? card.analysis?.translation ?? card.translation
+    ? meaningFor(card)
     : (card.local ?? localGlossFor(card.text))?.[1]?.join(' · ') || card.english?.join(' · ')
   const grammar = card.source ? card.analysis?.grammar ?? grammarFor(card) : []
   return `<div class="word-pronunciation">${esc(reading)}${iconButton('Nghe phát âm', 'volume-2', 'review-speak', 'icon-button sound-button')}</div>
     <div class="review-meaning">${esc(meaning || (card.source ? 'Câu này chưa có bản dịch tiếng Việt.' : 'Mở sổ từ để tra nghĩa của từ này.'))}</div>
+    ${card.source && card.sentenceMeaning ? `<p class="muted">${esc(sentenceSources[card.sentenceMeaning.source] || '')}</p>` : ''}
     ${grammar.length ? `<ul class="review-patterns">${grammar.map(item => `<li><strong>${esc(item.pattern)}</strong><p>${esc(item.detail)}</p></li>`).join('')}</ul>` : ''}`
 }
 
@@ -1523,7 +1576,8 @@ const actions = {
     paintWord()
   },
   'toggle-pinyin': () => { showPinyin = !showPinyin; persist(); renderLine(); main.querySelector('[data-action="toggle-pinyin"]')?.focus() },
-  'toggle-translation': () => { showTranslation = !showTranslation; persist(); renderLine(); main.querySelector('[data-action="toggle-translation"]')?.focus() },
+  'toggle-translation': () => { showTranslation = !showTranslation; persist(); renderSentenceMeaning(); main.querySelector('[data-action="toggle-translation"]')?.focus() },
+  'translate-sentence': requestSentenceMeaning,
   done: () => {
     const done = status().done
     const mark = done.indexOf(index)

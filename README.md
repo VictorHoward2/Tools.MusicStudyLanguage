@@ -63,6 +63,12 @@ Sao chép `.env.example` thành `.env`, đặt `OPENAI_API_KEY` rồi khởi đ�
 
 [OpenAI Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) · [OpenAI Speech-to-Text](https://developers.openai.com/api/docs/guides/speech-to-text)
 
+### Giải nghĩa câu
+
+Trong màn hình học, **Giải nghĩa câu** nằm sau **Giải nghĩa từ** và trước **Cấu trúc câu**. Bài mẫu có chú giải sẵn. Với bài tự nhập, bấm **Dịch câu này** để gửi riêng câu đang học đến MyMemory. Hán Ca thử Trung → Việt, sau đó Trung → Anh → Việt nếu cần. Nếu cả hai cách đều chưa trả được bản dịch, máy chủ dùng OPUS-MT Trung → Việt. Nguồn được ghi cạnh nghĩa câu và trên thẻ ôn tập. MyMemory có giới hạn sử dụng hàng ngày. [MyMemory API](https://mymemory.translated.net/doc/spec.php) · [Giới hạn sử dụng](https://mymemory.translated.net/doc/usagelimits.php)
+
+Để bật model dự phòng trên máy khác, cài `ctranslate2==4.9.5` và `sentencepiece==0.2.1` trong một môi trường Python riêng. Tải và giải nén gói Marian OPUS-MT Trung → Việt. Chạy `ct2-marian-converter --model_path <tệp-npz> --vocab_paths <tệp-vocab-yml> --output_dir <thư-mục-model> --quantization int8`, rồi chép `source.spm` và `target.spm` vào thư mục model. Đặt `MSL_TRANSLATION_PYTHON` thành đường dẫn Python và `MSL_TRANSLATION_MODEL` thành đường dẫn thư mục model. Model chạy một luồng CPU mỗi lần dịch. [OPUS-MT Trung → Việt](https://huggingface.co/Helsinki-NLP/opus-mt-zh-vi) · [Gói Marian](https://object.pouta.csc.fi/Tatoeba-MT-models/zho-vie/opus-2020-06-17.zip)
+
 ## Nhập phụ đề từ YouTube
 
 1. Bật **YouTube Data API v3** trong Google Cloud, rồi tạo OAuth client loại **Web application**.

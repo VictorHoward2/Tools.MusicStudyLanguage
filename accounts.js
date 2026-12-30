@@ -30,6 +30,7 @@ const line = z.object({
   start: z.number().finite().min(0).optional(),
   end: z.number().finite().min(0).optional(),
   analysis: analysis.optional(),
+  sentenceMeaning: z.object({ text: text(1600).min(1), source: z.enum(['direct-api', 'english-pivot', 'local-model']) }).optional(),
 })
 const lesson = z.object({
   id: lessonId,

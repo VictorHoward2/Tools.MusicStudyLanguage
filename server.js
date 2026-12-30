@@ -9,6 +9,7 @@ import { localSpeech } from './local-speech.js'
 import { lyricsRoutes } from './lyrics-search.js'
 import { dictionaryParts } from './dictionary-parts.js'
 import { lookupVietnamese, parseCedict, parseVietnameseWiktionary } from './dictionary-data.js'
+import { localSentenceTranslator, sentenceTranslator } from './sentence-translation.js'
 
 try { process.loadEnvFile() } catch (error) { if (error.code !== 'ENOENT') throw error }
 
@@ -38,6 +39,10 @@ app.disable('x-powered-by')
 const publicOrigin = process.env.MSL_PUBLIC_ORIGIN
 if (publicOrigin) app.set('trust proxy', 'loopback')
 const speech = localSpeech({ python: process.env.MSL_SPEECH_PYTHON, model: process.env.MSL_SPEECH_MODEL, publicOrigin })
+const translateSentence = sentenceTranslator({ local: localSentenceTranslator({
+  python: process.env.MSL_TRANSLATION_PYTHON, model: process.env.MSL_TRANSLATION_MODEL,
+}) })
+let activeTranslations = 0
 app.use('/api/account', accountRoutes({
   publicOrigin,
   dbPath: process.env.MSL_DATABASE_PATH || fileURLToPath(new URL('./.local/accounts.sqlite', import.meta.url)),
@@ -156,6 +161,20 @@ function takeAttempt(key, limit) {
   bucket.count++
   return true
 }
+
+app.post('/api/sentence-translation', async (req, res) => {
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim() : ''
+  if (text.length > 240 || /[\r\n]/.test(text) || !han.test(text)) return res.sendStatus(400)
+  if (activeTranslations >= 4 || !takeAttempt(`translation:${req.ip}`, 12)) return res.sendStatus(429)
+  activeTranslations++
+  try {
+    const translation = await translateSentence(text)
+    if (!translation) return res.sendStatus(502)
+    res.json(translation)
+  } finally {
+    activeTranslations--
+  }
+})
 
 app.post('/api/transcribe', (req, res, next) => {
   if (!ai) return res.sendStatus(503)
