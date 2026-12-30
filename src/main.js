@@ -4,7 +4,7 @@ import '@fontsource/be-vietnam-pro/600.css'
 import '@fontsource/be-vietnam-pro/700.css'
 import '@fontsource-variable/playfair-display'
 import HanziWriter from 'hanzi-writer'
-import { sample, hasHan, toSimplified, tokensFor, grammarFor, parseLyrics, parseYouTube, timeLabel } from './lesson.js'
+import { sample, hasHan, toSimplified, tokensFor, grammarFor, parseLyrics, parseYouTube, timeLabel, localGlossFor } from './lesson.js'
 import { audioFormat, audioLimit, loadAudio, saveAudio } from './audio.js'
 import { accountRequest, includeGuestData, profileFromState, startProfileSync, stateFromProfile } from './account.js'
 import { pronunciationMatch } from './pronunciation.js'
@@ -37,6 +37,7 @@ let config = { youtube: false, ai: false, localSpeech: null }
 let lookupVersion = 0
 let activeWord
 let lookup = new Map()
+const componentLookup = new Map()
 let lookupHsk
 let hskBand = () => ''
 let hskLoadFailed = false
@@ -465,8 +466,8 @@ function paintWord() {
   strokeVersion++
   strokeWriters = []
   const box = document.querySelector('#word-card')
-  const word = activeWord
-  if (!word) { box.innerHTML = '<p class="muted">Chọn một từ để tra cứu.</p>'; return }
+  if (!activeWord) { box.innerHTML = '<p class="muted">Chọn một từ để tra cứu.</p>'; return }
+  const word = { ...activeWord, local: activeWord.local ?? localGlossFor(activeWord.text) }
   const bookmarked = account && bookmarks.some(item => wordKey(item) === wordKey(word))
   const chars = [...word.text].filter(hasHan)
   box.innerHTML = `
@@ -501,7 +502,7 @@ function wordHskLabels(word) {
 }
 
 function wordTypeLabel(word) {
-  const type = word.type || word.local?.[0] || lookupHsk?.(word.text)?.types.join(' / ')
+  const type = word.type || (word.local ?? localGlossFor(word.text))?.[0] || lookupHsk?.(word.text)?.types.join(' / ')
   const label = word.contextualType ? 'Từ loại trong câu' : 'Từ loại thường gặp'
   return `<span>${label}</span><span class="word-tag">${esc(type || (lookupHsk || hskLoadFailed ? 'Chưa có dữ liệu' : 'Đang tra…'))}</span>`
 }
@@ -533,7 +534,7 @@ async function loadDictionary(word) {
     if (version !== lookupVersion || !box.isConnected) return
     const entries = lookup.get(word.text)
     if (!entries.length) {
-      if (!word.local) box.innerHTML = '<p class="muted">Chưa có mục từ trong từ điển.</p>'
+      await showDictionaryParts(word, box, version)
       return
     }
     box.innerHTML = `<details class="dictionary-extra" ${word.local ? '' : 'open'}><summary>CC-CEDICT · nghĩa tiếng Anh</summary>
@@ -541,6 +542,36 @@ async function loadDictionary(word) {
   } catch {
     if (box.isConnected && !word.local) box.innerHTML = '<p class="muted">Không thể tải từ điển. Chọn lại từ để thử lại.</p>'
   }
+}
+
+async function showDictionaryParts(word, box, version) {
+  const spelling = word.text
+  if ([...spelling].length > 1 && /^\p{Script=Han}+$/u.test(spelling)) {
+    if (!componentLookup.has(spelling)) {
+      const response = await fetch(`/api/dictionary/parts?word=${encodeURIComponent(spelling)}`)
+      if (!response.ok) throw Error()
+      componentLookup.set(spelling, await response.json())
+    }
+    if (!box.isConnected || version !== lookupVersion) return
+    const parts = componentLookup.get(spelling)
+    if (parts.length) {
+      box.innerHTML = `<section class="dictionary-parts">
+        <h3>Gợi ý tra từng phần</h3>
+        ${word.local ? '' : '<p>Chưa có giải nghĩa cho cả cụm. Các nghĩa dưới đây thuộc từng phần.</p>'}
+        <ul>${parts.map(part => {
+          const local = localGlossFor(part.word)
+          const reading = tokensFor({ text: part.word }).map(token => token.pinyin).join(' ')
+          const english = [...new Set(part.entries.flatMap(entry => entry.meanings))].slice(0, 4)
+          return `<li>
+            <div>${han(part.word)} <small>${esc(reading)}</small></div>
+            <p>${esc((local?.[1] ?? english).join(' · '))}</p>
+            <small>${local ? esc(local[0]) : 'CC-CEDICT · tiếng Anh'}</small>
+          </li>`
+        }).join('')}</ul></section>`
+      return
+    }
+  }
+  if (!word.local) box.innerHTML = '<p class="muted">Chưa tìm thấy giải nghĩa trong từ điển của Hán Ca.</p>'
 }
 
 async function loadStrokes(chars) {
@@ -601,15 +632,17 @@ function updateSavedList() {
   const fold = text => text.toLowerCase().normalize('NFD').replace(/\p{Mark}/gu, '').replaceAll('đ', 'd')
   const query = fold(document.querySelector('#saved-search').value).trim()
   const filter = document.querySelector('#saved-hsk').value
-  const matches = bookmarks.map((word, i) => ({ word, i, levels: lookupHsk?.(word.text) })).filter(({ word, levels }) =>
+  const matches = bookmarks.map((word, i) => ({
+    word, i, levels: lookupHsk?.(word.text), local: word.local ?? localGlossFor(word.text),
+  })).filter(({ word, levels, local }) =>
     (!filter || (levels?.current ?? 0) === Number(filter)) &&
-    fold([word.text, word.pinyin, ...(word.local?.[1] ?? []), ...(word.english ?? [])].join(' ')).includes(query))
-  document.querySelector('#saved-list').innerHTML = matches.length ? `<ul class="saved-list">${matches.map(({ word, i, levels }) => {
+    fold([word.text, word.pinyin, ...(local?.[1] ?? []), ...(word.english ?? [])].join(' ')).includes(query))
+  document.querySelector('#saved-list').innerHTML = matches.length ? `<ul class="saved-list">${matches.map(({ word, i, levels, local }) => {
     const grade = levels?.current ? `HSK 3.0 · Cấp ${hskBand(levels.current)}` : levels?.previous ? `HSK 2.0 · Cấp ${hskBand(levels.previous)}` : ''
-    const type = word.local?.[0] || levels?.types.join(' / ')
+    const type = local?.[0] || levels?.types.join(' / ')
     return `<li><button type="button" data-action="saved-word" data-index="${i}" aria-pressed="${activeWord === word}">
       <span>${han(word.text)}<small>${esc(word.pinyin)}</small></span>
-      <span class="saved-gloss">${esc(word.local?.[1]?.[0])}${grade ? `<small>${grade}</small>` : ''}${type ? `<small>${esc(type)}</small>` : ''}</span>
+      <span class="saved-gloss">${esc(local?.[1]?.[0])}${grade ? `<small>${grade}</small>` : ''}${type ? `<small>${esc(type)}</small>` : ''}</span>
       ${icon('chevron-right')}</button></li>`
   }).join('')}</ul>`
     : `<p class="muted empty">${bookmarks.length ? 'Không tìm thấy từ phù hợp.' : 'Bấm biểu tượng đánh dấu khi tra một từ để lưu vào đây.'}</p>`
@@ -1316,7 +1349,8 @@ async function downloadWords() {
   const columns = ['Hán tự', 'Pinyin', 'Từ loại', 'Nghĩa tiếng Việt', 'Nghĩa tiếng Anh (CC-CEDICT)', 'Cấp HSK 3.0', 'Cấp HSK 2.0']
   const csv = [columns, ...words.map(word => {
     const levels = lookupHsk?.(word.text)
-    return [word.text, word.pinyin, word.local?.[0] || levels?.types.join(' / '), word.local?.[1]?.join('; '), word.english?.join('; '), hskBand(levels?.current), hskBand(levels?.previous)]
+    const local = word.local ?? localGlossFor(word.text)
+    return [word.text, word.pinyin, local?.[0] || levels?.types.join(' / '), local?.[1]?.join('; '), word.english?.join('; '), hskBand(levels?.current), hskBand(levels?.previous)]
   })]
     .map(row => row.map(csvCell).join(',')).join('\r\n')
   const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }))
@@ -1400,7 +1434,7 @@ function reviewAnswer(card) {
   const reading = card.source ? tokensFor(card).map(word => word.pinyin || word.text).join(' ') : card.pinyin
   const meaning = card.source
     ? card.analysis?.translation ?? card.translation
-    : card.local?.[1]?.join(' · ') || card.english?.join(' · ')
+    : (card.local ?? localGlossFor(card.text))?.[1]?.join(' · ') || card.english?.join(' · ')
   const grammar = card.source ? card.analysis?.grammar ?? grammarFor(card) : []
   return `<div class="word-pronunciation">${esc(reading)}${iconButton('Nghe phát âm', 'volume-2', 'review-speak', 'icon-button sound-button')}</div>
     <div class="review-meaning">${esc(meaning || (card.source ? 'Câu này chưa có bản dịch tiếng Việt.' : 'Mở sổ từ để tra nghĩa của từ này.'))}</div>

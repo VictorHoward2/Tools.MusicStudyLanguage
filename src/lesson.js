@@ -21,12 +21,24 @@ export const toSimplified = text => simplify(text)
 export const hasHan = text => /\p{Script=Han}/u.test(text)
 
 const localWords = {
+  设下: ['cụm động từ', ['đặt ra, bày ra hoặc giăng sẵn, như trong 设下陷阱 (giăng bẫy)', '设 là đặt hoặc bày ra. 下 ở đây đứng sau động từ, nhấn mạnh việc đã đặt hoặc thiết lập.']],
+  设: ['động từ', ['đặt, dựng, thiết lập', 'bày ra, sắp đặt']],
+  下: ['động từ / từ chỉ phương vị', ['xuống, đi xuống', 'dưới, phía dưới', 'có thể đứng sau động từ làm bổ ngữ']],
+  许下: ['cụm động từ', ['hứa, đưa ra lời hứa', 'thường dùng trong 许下承诺 (đưa ra lời cam kết)']],
+  写下: ['cụm động từ', ['viết xuống, ghi lại']],
+  记下: ['cụm động từ', ['ghi lại, ghi nhớ']],
+  埋下: ['cụm động từ', ['chôn xuống', 'gieo mầm hoặc tạo sẵn nguyên nhân cho việc về sau']],
   爱: ['động từ / danh từ', ['yêu, thương', 'tình yêu']], 喜欢: ['động từ', ['thích, yêu thích']], 想: ['động từ', ['muốn', 'nghĩ, nhớ']], 想念: ['động từ', ['nhớ nhung']], 说: ['động từ', ['nói', 'kể']], 告诉: ['động từ', ['nói cho biết, báo cho']], 听: ['động từ', ['nghe', 'nghe theo']], 看: ['động từ', ['nhìn, xem', 'đọc (sách)']], 等: ['động từ / trợ từ', ['đợi, chờ', 'vân vân, cùng loại']], 走: ['động từ', ['đi, bước', 'rời đi']], 回来: ['động từ', ['quay lại, trở về']], 回忆: ['động từ / danh từ', ['hồi tưởng', 'hồi ức']], 忘记: ['động từ', ['quên']], 知道: ['động từ', ['biết']], 记得: ['động từ', ['nhớ']], 梦: ['danh từ / động từ', ['giấc mơ', 'mơ']], 梦想: ['danh từ / động từ', ['ước mơ', 'mơ ước']], 眼泪: ['danh từ', ['nước mắt']], 心: ['danh từ', ['tim', 'lòng, tâm trí']], 朋友: ['danh từ', ['bạn bè']], 你好: ['lời chào', ['xin chào']], 谢谢: ['lời cảm ơn', ['cảm ơn']], 对不起: ['lời xin lỗi', ['xin lỗi']], 我们: ['đại từ', ['chúng tôi, chúng mình']], 他们: ['đại từ', ['họ']], 他: ['đại từ', ['anh ấy, cậu ấy']], 她: ['đại từ', ['cô ấy, chị ấy']], 自己: ['đại từ', ['bản thân, chính mình']],
   不: ['phó từ phủ định', ['không']], 没: ['phó từ / động từ', ['chưa, không', 'không có']], 没有: ['động từ / phó từ', ['không có', 'chưa, không (trước động từ)']], 有: ['động từ', ['có, sở hữu', 'tồn tại']], 是: ['động từ', ['là, đúng']], 都: ['trạng từ', ['đều, tất cả', 'đã (nhấn mạnh trong một số câu)']], 还: ['trạng từ / động từ', ['còn, vẫn, cũng', 'trả lại (huán)']], 再: ['trạng từ', ['lại (việc chưa xảy ra)', 'rồi mới']], 又: ['trạng từ', ['lại (việc đã xảy ra)', 'vừa… vừa…']], 只: ['trạng từ / lượng từ', ['chỉ (zhǐ)', 'con, chiếc (zhī)']], 很: ['trạng từ', ['rất']], 最: ['trạng từ', ['nhất']], 会: ['động từ / danh từ', ['biết làm, có thể', 'sẽ, có khả năng', 'cuộc họp']], 要: ['động từ', ['muốn, cần', 'sắp, sẽ']], 可以: ['động từ năng nguyện', ['có thể, được phép']], 一起: ['trạng từ', ['cùng nhau']], 永远: ['trạng từ', ['mãi mãi']], 终于: ['trạng từ', ['cuối cùng thì']], 已经: ['trạng từ', ['đã, rồi']], 现在: ['danh từ chỉ thời gian', ['bây giờ, hiện tại']], 这里: ['đại từ chỉ nơi chốn', ['ở đây, chỗ này']], 那里: ['đại từ chỉ nơi chốn', ['ở đó, chỗ kia']],
   今天: ['danh từ chỉ thời gian', ['hôm nay']], 明天: ['danh từ chỉ thời gian', ['ngày mai']], 昨天: ['danh từ chỉ thời gian', ['hôm qua']], 时候: ['danh từ', ['lúc, thời điểm']], 时间: ['danh từ', ['thời gian']], 世界: ['danh từ', ['thế giới']], 故事: ['danh từ', ['câu chuyện']], 温柔: ['tính từ', ['dịu dàng, ấm áp']], 快乐: ['tính từ', ['vui vẻ, hạnh phúc']], 孤单: ['tính từ', ['cô đơn']], 夜: ['danh từ', ['đêm']], 星星: ['danh từ', ['ngôi sao']], 天空: ['danh từ', ['bầu trời']], 雨: ['danh từ', ['mưa']], 风: ['danh từ', ['gió']], 海: ['danh từ', ['biển']], 花: ['danh từ / động từ', ['hoa', 'tiêu, dùng (tiền hoặc thời gian)']], 路: ['danh từ', ['đường, lối đi']], 家: ['danh từ / lượng từ', ['nhà, gia đình', 'lượng từ cho cửa hàng, doanh nghiệp']], 歌: ['danh từ', ['bài hát']], 唱: ['động từ', ['hát']], 音乐: ['danh từ', ['âm nhạc']],
   晚风: ['danh từ', ['gió chiều, gió đêm']], 吹过: ['động từ', ['thổi qua']], 吹: ['động từ', ['thổi']], 过: ['động từ / trợ từ', ['đi qua', 'đã từng trải qua']], 安静: ['tính từ', ['yên tĩnh', 'im lặng']], 的: ['trợ từ', ['nối định ngữ với danh từ', 'chỉ sở hữu']], 小路: ['danh từ', ['đường nhỏ', 'lối đi']], 我: ['đại từ', ['tôi, mình']], 你: ['đại từ', ['bạn, cậu']], 把: ['giới từ / lượng từ', ['đưa đối tượng lên trước động từ', 'lượng từ cho vật có tay cầm']], 心事: ['danh từ', ['tâm sự, chuyện trong lòng']], 写进: ['động từ', ['viết vào']], 写: ['động từ', ['viết']], 进: ['động từ / bổ ngữ', ['tiến vào, đi vào']], 一: ['số từ', ['một']], 一封: ['cụm số lượng', ['một (lá thư)']], 封: ['lượng từ', ['phong, lá (dùng cho thư)']], 信: ['danh từ / động từ', ['thư', 'tin tưởng']], 让: ['động từ', ['để cho, khiến', 'nhường']], 它: ['đại từ', ['nó (dùng cho vật hoặc động vật)']], 跟着: ['động từ', ['đi theo']], 流水: ['danh từ', ['nước chảy, dòng nước']], 去: ['động từ', ['đi, đến']], 远方: ['danh từ', ['phương xa']], 如果: ['liên từ', ['nếu, giả sử']], 也: ['trạng từ', ['cũng']], 看见: ['động từ', ['nhìn thấy']], 这: ['đại từ', ['này, đây']], 轮: ['lượng từ / danh từ', ['vầng (dùng cho trăng)', 'bánh xe']], 月亮: ['danh từ', ['mặt trăng']], 就: ['trạng từ', ['thì, liền, ngay']], 思念: ['động từ / danh từ', ['nhớ nhung', 'nỗi nhớ']], 留: ['động từ', ['để lại', 'ở lại']], 留在: ['động từ', ['ở lại tại, để lại ở']], 微风: ['danh từ', ['gió nhẹ, làn gió']], 里: ['từ chỉ phương vị', ['trong, bên trong']],
 }
 for (const [word, type, notes] of sample.lines[0].words) localWords[word] = [type, notes]
+
+export function localGlossFor(word) {
+  const simplified = Object.hasOwn(localWords, word) ? word : simplify(word)
+  return Object.hasOwn(localWords, simplified) ? localWords[simplified] : undefined
+}
 
 export function tokensFor(line) {
   const readings = new Map()
@@ -50,7 +62,7 @@ export function tokensFor(line) {
       if (item?.isZh) reading += (reading ? ' ' : '') + item.pinyin
       pos += character.length
     }
-    return { text: segment, pinyin: reading, selectable: isWordLike && hasHan(segment), local: localWords[segment] ?? localWords[simplify(segment)] }
+    return { text: segment, pinyin: reading, selectable: isWordLike && hasHan(segment), local: localGlossFor(segment) }
   })
 }
 

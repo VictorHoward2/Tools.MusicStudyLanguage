@@ -7,6 +7,7 @@ import { createRequire } from 'node:module'
 import { accountRoutes } from './accounts.js'
 import { localSpeech } from './local-speech.js'
 import { lyricsRoutes } from './lyrics-search.js'
+import { dictionaryParts } from './dictionary-parts.js'
 
 try { process.loadEnvFile() } catch (error) { if (error.code !== 'ENOENT') throw error }
 
@@ -66,6 +67,7 @@ app.get('/api/dictionary', (req, res) => {
   const word = typeof req.query.word === 'string' ? req.query.word : ''
   res.json(Array.from(word).length <= 40 ? (dictionary.get(word) ?? []).slice(0, 20) : [])
 })
+app.get('/api/dictionary/parts', (req, res) => res.json(dictionaryParts(req.query.word, dictionary)))
 app.get('/api/strokes/:character', (req, res) => {
   const { character } = req.params
   if (!/^\p{Script=Han}$/u.test(character)) return res.sendStatus(404)
