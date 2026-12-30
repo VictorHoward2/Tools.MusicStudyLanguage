@@ -122,7 +122,7 @@ app.innerHTML = `
           ${button('Tìm', 'search', 'lyrics-search', 'secondary')}
         </div>
         <label class="consent"><input type="checkbox" name="simplifyLyrics"> Chuyển sang giản thể khi chọn lời</label>
-        <p class="hint" id="lyrics-search-status" role="status">Nên nhập tên tiếng Trung hoặc ca sĩ. Dữ liệu do cộng đồng đóng góp trên LRCLIB.</p>
+        <p class="hint" id="lyrics-search-status" role="status">Nhập tên bài (tiếng Trung, tiếng Việt hoặc ca sĩ). Nếu chưa thấy, Hán Ca sẽ tự dịch sang tiếng Trung. Dữ liệu từ LRCLIB.</p>
         <ul class="lyrics-results" id="lyrics-results" aria-label="Kết quả tìm lời bài hát" hidden></ul>
       </div>
       <div id="audio-fields" hidden>
@@ -818,7 +818,7 @@ async function addLesson(lines, video, title, file) {
   const resultsBox = document.querySelector('#lyrics-results')
   resultsBox.replaceChildren()
   resultsBox.hidden = true
-  document.querySelector('#lyrics-search-status').textContent = 'Nên nhập tên tiếng Trung hoặc ca sĩ. Dữ liệu do cộng đồng đóng góp trên LRCLIB.'
+  document.querySelector('#lyrics-search-status').textContent = 'Nhập tên bài (tiếng Trung, tiếng Việt hoặc ca sĩ). Nếu chưa thấy, Hán Ca sẽ tự dịch sang tiếng Trung. Dữ liệu từ LRCLIB.'
   if (saved) toast('Đã thêm bài hát vào thư viện.')
   return true
 }
@@ -881,10 +881,12 @@ async function searchLyrics() {
         504: 'LRCLIB phản hồi chậm. Hãy thử lại sau ít giây.',
       }[response.status] ?? 'Chưa kết nối được với LRCLIB. Cậu vẫn có thể dán lời hoặc nhập tệp.')
     }
-    const { results = [] } = await response.json()
+    const { results = [], translatedQuery } = await response.json()
     if (controller.signal.aborted) return
     if (!results.length) {
-      status.textContent = hasHan(query)
+      status.textContent = translatedQuery
+        ? `Chưa tìm thấy với "${query}" (đã thử dịch sang "${translatedQuery}"). Hãy thử nhập trực tiếp tên tiếng Trung hoặc tên ca sĩ.`
+        : hasHan(query)
         ? 'Chưa tìm thấy lời tiếng Trung phù hợp trên LRCLIB. Thử bớt từ khóa hoặc thêm tên ca sĩ.'
         : 'Chưa tìm thấy. Hãy thử nhập tên bài bằng tiếng Trung hoặc tên ca sĩ (ví dụ: 十年人间).'
       return
@@ -906,7 +908,9 @@ async function searchLyrics() {
       </li>`
     }).join('')
     resultsBox.hidden = false
-    status.textContent = `Tìm thấy ${results.length} bản từ LRCLIB. Bấm "Chọn bản này" để nạp lời và kiểm tra lại.`
+    status.textContent = translatedQuery
+      ? `Đã tự dịch "${query}" → "${translatedQuery}" và tìm thấy ${results.length} bản từ LRCLIB. Bấm "Chọn bản này" để nạp lời.`
+      : `Tìm thấy ${results.length} bản từ LRCLIB. Bấm "Chọn bản này" để nạp lời và kiểm tra lại.`
   } catch (error) {
     if (!controller.signal.aborted) status.textContent = error.message || 'Chưa tìm được lời bài hát. Hãy thử lại.'
   } finally {

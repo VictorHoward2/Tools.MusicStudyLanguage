@@ -2,6 +2,7 @@ import express from 'express'
 import { Converter } from 'opencc-js/t2cn'
 
 const LRCLIB_BASE = 'https://lrclib.net/api'
+const MYMEMORY_BASE = 'https://api.mymemory.translated.net/get'
 const USER_AGENT = 'HanCa-MusicStudyLanguage/1.0 (+https://github.com/VictorHoward2/Tools.MusicStudyLanguage)'
 const han = /\p{Script=Han}/u
 const hanChars = /\p{Script=Han}/gu
@@ -194,10 +195,40 @@ function createCache() {
   }
 }
 
+function cleanTranslatedTitle(value) {
+  if (typeof value !== 'string') return ''
+  return value.trim().replace(/^[\s"'“”‘’《》【】]+|[\s"'“”‘’。！？.!?,，；;：《》【】]+$/g, '')
+}
+
+export function extractTranslationCandidates(data, limit = 2) {
+  if (!data || Number(data.responseStatus) !== 200) return []
+  const candidates = []
+  const seen = new Set()
+  const push = raw => {
+    const cleaned = cleanTranslatedTitle(raw)
+    if (!cleaned || !han.test(cleaned) || [...cleaned].length > 40) return
+    const key = simplify(cleaned)
+    if (seen.has(key)) return
+    seen.add(key)
+    candidates.push(cleaned)
+  }
+  push(data.responseData?.translatedText)
+  if (Array.isArray(data.matches)) {
+    const matches = [...data.matches].sort((a, b) => Number(b?.match || 0) - Number(a?.match || 0))
+    for (const match of matches) {
+      if (candidates.length >= limit) break
+      if (Number(match?.match) < 0.85 || Number(match?.quality) === 0) continue
+      push(match?.translation)
+    }
+  }
+  return candidates.slice(0, limit)
+}
+
 export function lyricsRoutes({ fetchImpl = fetch, timeoutMs = 10_000, rateLimit = 15 } = {}) {
   const router = express.Router()
   const searchCache = createCache()
   const trackCache = createCache()
+  const translationCache = createCache()
   const buckets = new Map()
 
   function consume(key) {
@@ -227,6 +258,26 @@ export function lyricsRoutes({ fetchImpl = fetch, timeoutMs = 10_000, rateLimit 
     return response.json()
   }
 
+  async function translateToChinese(query) {
+    const key = query.toLowerCase()
+    const cached = translationCache.get(key)
+    if (cached) return cached
+    try {
+      const url = `${MYMEMORY_BASE}?q=${encodeURIComponent(query)}&langpair=${encodeURIComponent('vi|zh-CN')}`
+      const response = await fetchImpl(url, {
+        headers: { Accept: 'application/json', 'User-Agent': USER_AGENT },
+        signal: AbortSignal.timeout(Math.min(timeoutMs, 6_000)),
+      })
+      if (!response.ok) return []
+      const data = await response.json()
+      const candidates = extractTranslationCandidates(data)
+      if (candidates.length) translationCache.set(key, candidates)
+      return candidates
+    } catch {
+      return []
+    }
+  }
+
   router.get('/search', async (req, res) => {
     const query = validateLyricsQuery(req.query.q)
     if (!query) return res.status(400).json({ error: 'query' })
@@ -236,8 +287,24 @@ export function lyricsRoutes({ fetchImpl = fetch, timeoutMs = 10_000, rateLimit 
     if (!consume(`search:${req.ip}`)) return res.status(429).json({ error: 'quota' })
     try {
       const data = await upstreamJson(`${LRCLIB_BASE}/search?q=${encodeURIComponent(query)}`)
-      const results = normalizeSearchResults(data, query)
-      const payload = { results, source: 'lrclib' }
+      let results = normalizeSearchResults(data, query)
+      let translatedQuery
+      if (!results.length && !han.test(query)) {
+        const candidates = await translateToChinese(query)
+        if (candidates.length) {
+          translatedQuery = candidates[0]
+          for (const candidate of candidates) {
+            const retryData = await upstreamJson(`${LRCLIB_BASE}/search?q=${encodeURIComponent(candidate)}`)
+            const retryResults = normalizeSearchResults(retryData, candidate)
+            if (retryResults.length) {
+              results = retryResults
+              translatedQuery = candidate
+              break
+            }
+          }
+        }
+      }
+      const payload = { results, source: 'lrclib', ...(translatedQuery ? { translatedQuery } : {}) }
       searchCache.set(cacheKey, payload)
       res.json(payload)
     } catch (error) {
