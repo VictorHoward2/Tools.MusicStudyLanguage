@@ -40,13 +40,35 @@ test('filters, deduplicates, and sorts LRCLIB search results', () => {
     { id: 4, trackName: '十年人间 (cut)', artistName: '李常超', duration: 120, syncedLyrics: '[00:26.00]月光\n[00:32.00]晚风' },
     { id: 5, trackName: '十年人间', artistName: '李常超', duration: 277, syncedLyrics: '[00:26.00]月光\n[00:32.00]晚风' },
     { id: 6, trackName: '盗墓笔记·十年人间', artistName: '郭聪明', duration: 276, syncedLyrics: '[00:30.00]月光\n[00:33.00]晚风\n[00:36.00]远方' },
+    { id: 7, trackName: '十年人间', artistName: '李常超', duration: 277, syncedLyrics: '[00:26.00]月光\r\n[00:32.00]晚风' },
   ]
   const results = normalizeSearchResults(sampleItems, '十年人间')
-  assert.deepEqual(results.map(item => item.id), ['5', '6', '3'])
+  assert.deepEqual(results.map(item => item.id), ['5', '3', '6', '4'])
   assert.equal(results[0].duration, 277)
   assert.equal(results[0].hasSynced, true)
   assert.equal(results[0].lineCount, 2)
-  assert.equal(results[2].hasSynced, false)
+  assert.equal(results[1].hasSynced, false)
+})
+
+test('keeps an exact plain match ahead of timed results and retains different tracks with a shared opening', () => {
+  const exact = { id: 90, trackName: '山路', artistName: 'A', duration: 120, plainLyrics: '月光\n山路' }
+  const sameOpening = { ...exact, id: 91, trackName: '山風', duration: 180, plainLyrics: '月光\n山風' }
+  const synced = Array.from({ length: 12 }, (_, i) => ({
+    id: i + 1, trackName: `另一首${i}`, artistName: 'A', syncedLyrics: '[00:01.00]月光',
+  }))
+  const results = normalizeSearchResults([exact, sameOpening, ...synced], '山路')
+  assert.equal(results[0].id, '90')
+  assert.deepEqual(normalizeSearchResults([exact, sameOpening], '山路').map(item => item.id), ['90', '91'])
+})
+
+test('filters Kana and Hangul without dropping Chinese lines with shared punctuation', () => {
+  const japanese = { id: 43, plainLyrics: '明日の空へ行こう。' }
+  const korean = { id: 44, syncedLyrics: '[00:02.00]漢字 한글' }
+  const hanText = { id: 45, plainLyrics: '月光、河水。' }
+  assert.deepEqual(normalizeSearchResults([japanese, korean, hanText], '').map(item => item.id), ['45'])
+  assert.equal(extractLyrics(japanese), null)
+  assert.equal(extractLyrics(korean), null)
+  assert.equal(extractLyrics({ ...hanText, syncedLyrics: '没有歌词时间' }).format, 'plain')
 })
 
 test('extracts synced lyrics when present and falls back to plain lyrics', () => {
@@ -81,10 +103,14 @@ test('extracts clean Chinese translation candidates from MyMemory responses', ()
 
 test('auto-translates non-Chinese queries when LRCLIB returns no direct results', async () => {
   const seen = []
+  let translationFailed = false
   const fakeFetch = async url => {
     seen.push(url)
     if (url.includes('mymemory.translated.net')) {
-      if (url.includes(encodeURIComponent('Fail Translate'))) return new Response('', { status: 500 })
+      if (url.includes(encodeURIComponent('Fail Translate')) && !translationFailed) {
+        translationFailed = true
+        return new Response('', { status: 500 })
+      }
       if (url.includes(encodeURIComponent('No Match'))) {
         return new Response(JSON.stringify({ responseStatus: 200, responseData: { translatedText: '不存在的歌' }, matches: [] }))
       }
@@ -116,8 +142,12 @@ test('auto-translates non-Chinese queries when LRCLIB returns no direct results'
     assert.equal(miss.translatedQuery, '不存在的歌')
     assert.deepEqual(miss.results, [])
 
-    const fallback = await (await fetch(`${base}/search?q=${encodeURIComponent('Fail Translate')}`)).json()
-    assert.deepEqual(fallback, { results: [], source: 'lrclib' })
+    const retryUrl = `${base}/search?q=${encodeURIComponent('Fail Translate')}`
+    const fallback = await fetch(retryUrl)
+    assert.equal(fallback.status, 503)
+    assert.deepEqual(await fallback.json(), { error: 'translation-unavailable' })
+    const recovered = await (await fetch(retryUrl)).json()
+    assert.equal(recovered.results[0].id, '26629371')
 
     const beforeHan = seen.filter(u => u.includes('mymemory')).length
     await fetch(`${base}/search?q=${encodeURIComponent('没有的歌')}`)

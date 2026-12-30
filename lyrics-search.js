@@ -6,8 +6,9 @@ const MYMEMORY_BASE = 'https://api.mymemory.translated.net/get'
 const USER_AGENT = 'HanCa-MusicStudyLanguage/1.0 (+https://github.com/VictorHoward2/Tools.MusicStudyLanguage)'
 const han = /\p{Script=Han}/u
 const hanChars = /\p{Script=Han}/gu
+const kanaOrHangul = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 const metaLine = /^\s*\[(?:ar|ti|al|by|offset|length|re|ve|au):/i
-const lrcStamp = /^\[(\d{1,3}:[0-5]\d(?:[.,]\d{1,3})?)\]/
+const lrcStamp = /^\[\d{1,3}:[0-5]\d(?:[.,]\d{1,3})?\]/
 const cacheTtlMs = 5 * 60_000
 const maxCacheEntries = 100
 const maxLyricsLength = 100_000
@@ -28,14 +29,16 @@ export function validateTrackId(value) {
   return /^\d{1,12}$/.test(trimmed) && Number(trimmed) > 0 ? trimmed : null
 }
 
-export function countLyricsLines(text) {
-  if (typeof text !== 'string') return 0
+function inspectLyrics(value, timed = false) {
+  const text = typeof value === 'string' ? value.trim().replace(/\r\n?/g, '\n') : ''
+  if (!text || text.length > maxLyricsLength) return null
   let count = 0
-  for (const row of text.split(/\r?\n/)) {
+  for (const row of text.split('\n')) {
     if (metaLine.test(row)) continue
-    if (han.test(row)) count++
+    if (kanaOrHangul.test(row)) return null
+    if (han.test(row) && (!timed || lrcStamp.test(row.trimStart()))) count++
   }
-  return count
+  return count ? { text, count } : null
 }
 
 export function detectScript(text) {
@@ -55,25 +58,6 @@ export function detectScript(text) {
   return changed / chars.length >= 0.04 ? 'traditional' : 'mixed'
 }
 
-function firstLyricsStamp(synced) {
-  if (typeof synced !== 'string') return ''
-  for (const row of synced.split(/\r?\n/)) {
-    const match = row.trim().match(lrcStamp)
-    if (match && han.test(row)) return match[1]
-  }
-  return ''
-}
-
-function firstLyricsLine(text) {
-  if (typeof text !== 'string') return ''
-  for (const row of text.split(/\r?\n/)) {
-    const cleaned = row.replace(/^\s*(?:\[\d{1,3}:[0-5]\d(?:[.,]\d{1,3})?\])+/, '').trim()
-    if (metaLine.test(row) || !han.test(cleaned)) continue
-    return simplify(cleaned).replace(/\s+/g, '')
-  }
-  return ''
-}
-
 function normalizeMatchText(value) {
   return simplify(String(value ?? '')).toLowerCase().replace(/[\s·•\-_()（）【】[\]]+/g, '')
 }
@@ -91,15 +75,10 @@ export function normalizeSearchResults(items, query, limit = 12) {
     if (!item || item.instrumental) continue
     const id = validateTrackId(item.id)
     if (!id) continue
-    const synced = typeof item.syncedLyrics === 'string' ? item.syncedLyrics : ''
-    const plain = typeof item.plainLyrics === 'string' ? item.plainLyrics : ''
-    const syncedCount = countLyricsLines(synced)
-    const plainCount = countLyricsLines(plain)
-    const hasSynced = syncedCount > 0 && synced.length <= maxLyricsLength
-    const hasPlain = plainCount > 0 && plain.length <= maxLyricsLength
-    if (!hasSynced && !hasPlain) continue
-
-    const bestLyrics = hasSynced ? synced : plain
+    const synced = inspectLyrics(item.syncedLyrics, true)
+    const plain = inspectLyrics(item.plainLyrics)
+    const best = synced ?? plain
+    if (!best) continue
     const trackName = typeof item.trackName === 'string' ? item.trackName.trim().slice(0, 120) : ''
     const artistName = typeof item.artistName === 'string' ? item.artistName.trim().slice(0, 120) : ''
     const albumName = typeof item.albumName === 'string' ? item.albumName.trim().slice(0, 120) : ''
@@ -110,33 +89,24 @@ export function normalizeSearchResults(items, query, limit = 12) {
       artistName,
       albumName,
       duration,
-      hasSynced,
-      hasPlain,
-      lineCount: hasSynced ? syncedCount : plainCount,
-      script: detectScript(bestLyrics),
+      hasSynced: Boolean(synced),
+      hasPlain: Boolean(plain),
+      lineCount: best.count,
+      script: detectScript(best.text),
     }
 
-    const dedupeKey = [
+    const dedupeKey = JSON.stringify([
+      normalizeMatchText(trackName),
       normalizeMatchText(artistName),
-      hasSynced ? '1' : '0',
-      candidate.lineCount,
-      firstLyricsStamp(bestLyrics),
-      firstLyricsLine(bestLyrics),
-    ].join('|')
-    const existing = deduped.get(dedupeKey)
-    if (!existing) {
-      deduped.set(dedupeKey, candidate)
-      continue
-    }
-    const existingScore = durationScore(existing.duration)
-    const candidateScore = durationScore(candidate.duration)
-    if (candidateScore > existingScore || (candidateScore === existingScore && candidate.trackName.length < existing.trackName.length)) {
-      deduped.set(dedupeKey, candidate)
-    }
+      normalizeMatchText(albumName),
+      duration,
+      candidate.hasSynced,
+      best.text,
+    ])
+    if (!deduped.has(dedupeKey)) deduped.set(dedupeKey, candidate)
   }
 
   return [...deduped.values()].sort((a, b) => {
-    if (a.hasSynced !== b.hasSynced) return a.hasSynced ? -1 : 1
     const aTrack = normalizeMatchText(a.trackName)
     const bTrack = normalizeMatchText(b.trackName)
     const aExact = needle && aTrack === needle ? 1 : 0
@@ -145,6 +115,7 @@ export function normalizeSearchResults(items, query, limit = 12) {
     const aMatch = needle && (aTrack.includes(needle) || normalizeMatchText(a.artistName).includes(needle)) ? 1 : 0
     const bMatch = needle && (bTrack.includes(needle) || normalizeMatchText(b.artistName).includes(needle)) ? 1 : 0
     if (aMatch !== bMatch) return bMatch - aMatch
+    if (a.hasSynced !== b.hasSynced) return a.hasSynced ? -1 : 1
     if (a.lineCount !== b.lineCount) return b.lineCount - a.lineCount
     return durationScore(b.duration) - durationScore(a.duration)
   }).slice(0, limit)
@@ -154,19 +125,17 @@ export function extractLyrics(item) {
   if (!item || item.instrumental) return null
   const id = validateTrackId(item.id)
   if (!id) return null
-  const synced = typeof item.syncedLyrics === 'string' ? item.syncedLyrics.trim() : ''
-  const plain = typeof item.plainLyrics === 'string' ? item.plainLyrics.trim() : ''
-  const useSynced = countLyricsLines(synced) > 0 && synced.length <= maxLyricsLength
-  const usePlain = countLyricsLines(plain) > 0 && plain.length <= maxLyricsLength
-  if (!useSynced && !usePlain) return null
-  const lyrics = useSynced ? synced : plain
+  const synced = inspectLyrics(item.syncedLyrics, true)
+  const best = synced ?? inspectLyrics(item.plainLyrics)
+  if (!best) return null
+  const lyrics = best.text
   return {
     id,
     trackName: typeof item.trackName === 'string' ? item.trackName.trim().slice(0, 120) : '',
     artistName: typeof item.artistName === 'string' ? item.artistName.trim().slice(0, 120) : '',
     albumName: typeof item.albumName === 'string' ? item.albumName.trim().slice(0, 120) : '',
     duration: Number.isFinite(item.duration) && item.duration > 0 ? Math.round(item.duration) : null,
-    format: useSynced ? 'lrc' : 'plain',
+    format: synced ? 'lrc' : 'plain',
     lyrics,
     script: detectScript(lyrics),
     source: 'lrclib',
@@ -268,13 +237,14 @@ export function lyricsRoutes({ fetchImpl = fetch, timeoutMs = 10_000, rateLimit 
         headers: { Accept: 'application/json', 'User-Agent': USER_AGENT },
         signal: AbortSignal.timeout(Math.min(timeoutMs, 6_000)),
       })
-      if (!response.ok) return []
+      if (!response.ok) throw new Error('Translation request failed')
       const data = await response.json()
+      if (Number(data?.responseStatus) !== 200) throw new Error('Translation request failed')
       const candidates = extractTranslationCandidates(data)
       if (candidates.length) translationCache.set(key, candidates)
       return candidates
     } catch {
-      return []
+      throw Object.assign(new Error('Translation unavailable'), { code: 'translation-unavailable' })
     }
   }
 
@@ -308,6 +278,7 @@ export function lyricsRoutes({ fetchImpl = fetch, timeoutMs = 10_000, rateLimit 
       searchCache.set(cacheKey, payload)
       res.json(payload)
     } catch (error) {
+      if (error.code === 'translation-unavailable') return res.status(503).json({ error: error.code })
       if (error.status === 429) return res.status(429).json({ error: 'upstream-quota' })
       if (error.name === 'TimeoutError' || error.name === 'AbortError') return res.status(504).json({ error: 'timeout' })
       res.status(502).json({ error: 'upstream' })

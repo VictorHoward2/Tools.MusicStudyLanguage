@@ -739,6 +739,13 @@ function playMediaLine() {
 }
 
 function setImportTab(tab) {
+  if (importTab === 'search' && tab !== 'search') {
+    if (lyricsSearchController) {
+      lyricsSearchController.abort()
+      document.querySelector('#lyrics-search-status').textContent = 'Đã dừng tìm. Bấm Tìm để thử lại.'
+    }
+    lyricsSelectController?.abort()
+  }
   importTab = tab
   document.querySelector('#lyrics-search-fields').hidden = tab !== 'search'
   document.querySelector('#youtube-fields').hidden = tab !== 'youtube'
@@ -879,6 +886,7 @@ async function searchLyrics() {
           ? 'LRCLIB đang giới hạn lượt truy vấn. Hãy đợi một chút rồi thử lại.'
           : 'Cậu tìm hơi nhanh. Hãy đợi một chút rồi thử lại.',
         504: 'LRCLIB phản hồi chậm. Hãy thử lại sau ít giây.',
+        503: 'Dịch vụ dịch từ khóa đang tạm gián đoạn. Cậu có thể thử lại hoặc nhập tên tiếng Trung.',
       }[response.status] ?? 'Chưa kết nối được với LRCLIB. Cậu vẫn có thể dán lời hoặc nhập tệp.')
     }
     const { results = [], translatedQuery } = await response.json()
@@ -909,8 +917,8 @@ async function searchLyrics() {
     }).join('')
     resultsBox.hidden = false
     status.textContent = translatedQuery
-      ? `Đã tự dịch "${query}" → "${translatedQuery}" và tìm thấy ${results.length} bản từ LRCLIB. Bấm "Chọn bản này" để nạp lời.`
-      : `Tìm thấy ${results.length} bản từ LRCLIB. Bấm "Chọn bản này" để nạp lời và kiểm tra lại.`
+      ? `Đã tự dịch "${query}" → "${translatedQuery}" và tìm thấy ${results.length} bản từ LRCLIB. Hãy kiểm tra ngôn ngữ của lời trước khi học.`
+      : `Tìm thấy ${results.length} bản từ LRCLIB. Hãy kiểm tra ngôn ngữ của lời trước khi học.`
   } catch (error) {
     if (!controller.signal.aborted) status.textContent = error.message || 'Chưa tìm được lời bài hát. Hãy thử lại.'
   } finally {
@@ -929,6 +937,7 @@ async function pickLyrics(id, control) {
   lyricsSelectController = controller
   const label = control.querySelector('span')
   const prevText = label.textContent
+  const draft = { lyrics: field('lyrics').value, title: field('title').value }
   for (const btn of importForm.querySelectorAll('[data-action="pick-lyrics"]')) btn.disabled = true
   label.textContent = 'Đang tải…'
   importError('')
@@ -943,7 +952,11 @@ async function pickLyrics(id, control) {
       }[response.status] ?? 'Chưa tải được lời bài hát. Hãy thử chọn bản khác.')
     }
     const data = await response.json()
-    if (controller.signal.aborted || !importDialog.open) return
+    if (controller.signal.aborted || !importDialog.open || importTab !== 'search') return
+    if (field('lyrics').value !== draft.lyrics || field('title').value !== draft.title || microphone || transcription) {
+      importError('Đã giữ bản nháp vừa chỉnh sửa. Bấm “Chọn bản này” lần nữa nếu cậu muốn thay nội dung.')
+      return
+    }
     const text = field('simplifyLyrics').checked ? toSimplified(data.lyrics) : data.lyrics
     field('lyrics').value = text
     if (data.trackName) field('title').value = data.trackName.slice(0, 90)
