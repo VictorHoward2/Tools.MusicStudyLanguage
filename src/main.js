@@ -37,6 +37,9 @@ let config = { youtube: false, ai: false, localSpeech: null }
 let lookupVersion = 0
 let activeWord
 let lookup = new Map()
+let lookupHsk
+let hskBand = () => ''
+let hskLoadFailed = false
 const analysisPending = new WeakSet()
 let strokeWriters = []
 let strokeVersion = 0
@@ -447,12 +450,13 @@ function renderPlaylist() {
 
 function renderWord() {
   const token = currentTokens[wordIndex]
+  const line = lesson.lines[index]
+  const item = line.analysis?.words?.find(word => word.word === token?.text)
   activeWord = token && {
     text: token.text, pinyin: token.pinyin,
-    local: (() => {
-      const item = lesson.lines[index].analysis?.words?.find(word => word.word === token.text)
-      return item?.meanings?.length ? [item.type, item.meanings] : token.local
-    })(),
+    local: item?.meanings?.length ? [item.type, item.meanings] : token.local,
+    contextualType: Boolean(item?.type || line.words),
+    type: item?.type,
   }
   paintWord()
 }
@@ -470,13 +474,15 @@ function paintWord() {
     <div class="word-feature">
       <div class="featured-han" lang="zh">${esc(word.text)}</div>
       <div class="word-pronunciation"><span>${esc(word.pinyin)}</span>${iconButton('Nghe phát âm từ', 'volume-2', 'speak-word', 'icon-button sound-button')}${iconButton('Luyện phát âm từ', 'mic', 'practice-word', 'icon-button sound-button')}</div>
+      <div class="word-hsk" id="word-hsk" aria-label="Cấp từ vựng HSK">${wordHskLabels(word.text)}</div>
+      <div class="word-type" id="word-type">${wordTypeLabel(word)}</div>
     </div>
     <div class="word-tabs" aria-label="Nội dung từ vựng">
       ${button('Nghĩa của từ', 'book-open', 'meaning', 'word-tab', `aria-pressed="${panelTab === 'meaning'}"`)}
       ${button('Cách viết', 'pen-line', 'writing', 'word-tab', `aria-pressed="${panelTab === 'writing'}"`)}
     </div>
     <div class="word-details">${panelTab === 'meaning' ? `
-      ${word.local ? `<span class="word-tag">${esc(word.local[0])}</span><ul class="definitions">${word.local[1].map(note => `<li>${esc(note)}</li>`).join('')}</ul>` : ''}
+      ${word.local ? `<ul class="definitions">${word.local[1].map(note => `<li>${esc(note)}</li>`).join('')}</ul>` : ''}
       <div id="dictionary"></div>`
       : `<div class="stroke-grid">${chars.map((character, i) => `<div class="stroke-item"><div class="stroke-square" id="stroke-${i}" aria-label="Thứ tự nét chữ ${esc(character)}"></div>${han(character)}</div>`).join('')}</div>
       <div class="stroke-actions">${button('Thứ tự nét', 'play', 'animate', 'secondary', 'disabled')}${button('Tập viết', 'pen-line', 'quiz', 'secondary', 'disabled')}</div>`}</div>
@@ -484,6 +490,36 @@ function paintWord() {
   if (panelTab === 'meaning') loadDictionary(word)
   else loadStrokes(chars)
 }
+
+function wordHskLabels(word) {
+  if (!lookupHsk) return `<small>${hskLoadFailed ? 'Chưa tải được danh sách HSK' : 'Đang tra cấp HSK…'}</small>`
+  const levels = lookupHsk(word)
+  if (!levels) return '<small>Chưa có trong hai danh sách HSK</small>'
+  const { current, previous } = levels
+  return `${current ? `<span class="hsk-badge" title="HSK 3.0 · Đề cương 2025">HSK 3.0 · Cấp ${hskBand(current)}</span>` : ''}
+    ${previous ? `<span class="hsk-badge hsk-previous" title="HSK 2.0 · Danh sách sáu cấp">HSK 2.0 · Cấp ${hskBand(previous)}</span>` : ''}`
+}
+
+function wordTypeLabel(word) {
+  const type = word.type || word.local?.[0] || lookupHsk?.(word.text)?.types.join(' / ')
+  const label = word.contextualType ? 'Từ loại trong câu' : 'Từ loại thường gặp'
+  return `<span>${label}</span><span class="word-tag">${esc(type || (lookupHsk || hskLoadFailed ? 'Chưa có dữ liệu' : 'Đang tra…'))}</span>`
+}
+
+const hskReady = import('./hsk.js').then(hsk => {
+  lookupHsk = hsk.lookupHsk
+  hskBand = hsk.hskBand
+}).catch(() => { hskLoadFailed = true }).then(() => {
+  const label = document.querySelector('#word-hsk')
+  if (label && activeWord) label.innerHTML = wordHskLabels(activeWord.text)
+  const type = document.querySelector('#word-type')
+  if (type && activeWord) type.innerHTML = wordTypeLabel(activeWord)
+  const filter = document.querySelector('#saved-hsk')
+  if (filter) {
+    filter.disabled = !lookupHsk
+    updateSavedList()
+  }
+})
 
 async function loadDictionary(word) {
   const version = ++lookupVersion
@@ -546,7 +582,15 @@ function renderSaved() {
       <label class="search-field">${icon('search')}<input id="saved-search" type="search" placeholder="Tìm Hán tự, pinyin hoặc nghĩa" aria-label="Tìm từ đã lưu"></label>
       ${button('Ôn từ', 'book-open', 'review', 'secondary', bookmarks.length ? '' : 'disabled')}
       ${button('CSV', 'download', 'export', 'secondary', bookmarks.length ? 'title="Xuất từ đã lưu"' : 'disabled')}
-    </div><div id="saved-list"></div></section><aside class="card word-card" id="word-card" aria-label="Giải nghĩa từ"></aside></div>`
+    </div>
+    <label class="saved-hsk-filter">HSK 3.0
+      <select id="saved-hsk" aria-label="Lọc theo cấp HSK 3.0" ${lookupHsk ? '' : 'disabled'}>
+        <option value="">Tất cả các cấp</option>
+        ${[1, 2, 3, 4, 5, 6, 7].map(level => `<option value="${level}">Cấp ${level === 7 ? '7–9' : level}</option>`).join('')}
+        <option value="0">Chưa có trong danh sách</option>
+      </select>
+    </label>
+    <div id="saved-list"></div></section><aside class="card word-card" id="word-card" aria-label="Giải nghĩa từ"></aside></div>`
   activeWord = bookmarks[0]
   panelTab = 'meaning'
   updateSavedList()
@@ -556,9 +600,18 @@ function renderSaved() {
 function updateSavedList() {
   const fold = text => text.toLowerCase().normalize('NFD').replace(/\p{Mark}/gu, '').replaceAll('đ', 'd')
   const query = fold(document.querySelector('#saved-search').value).trim()
-  const matches = bookmarks.map((word, i) => ({ word, i })).filter(({ word }) => fold([word.text, word.pinyin, ...(word.local?.[1] ?? []), ...(word.english ?? [])].join(' ')).includes(query))
-  document.querySelector('#saved-list').innerHTML = matches.length ? `<ul class="saved-list">${matches.map(({ word, i }) => `<li>
-    <button type="button" data-action="saved-word" data-index="${i}" aria-pressed="${activeWord === word}"><span>${han(word.text)}<small>${esc(word.pinyin)}</small></span><span>${esc(word.local?.[1]?.[0] ?? '')}</span>${icon('chevron-right')}</button></li>`).join('')}</ul>`
+  const filter = document.querySelector('#saved-hsk').value
+  const matches = bookmarks.map((word, i) => ({ word, i, levels: lookupHsk?.(word.text) })).filter(({ word, levels }) =>
+    (!filter || (levels?.current ?? 0) === Number(filter)) &&
+    fold([word.text, word.pinyin, ...(word.local?.[1] ?? []), ...(word.english ?? [])].join(' ')).includes(query))
+  document.querySelector('#saved-list').innerHTML = matches.length ? `<ul class="saved-list">${matches.map(({ word, i, levels }) => {
+    const grade = levels?.current ? `HSK 3.0 · Cấp ${hskBand(levels.current)}` : levels?.previous ? `HSK 2.0 · Cấp ${hskBand(levels.previous)}` : ''
+    const type = word.local?.[0] || levels?.types.join(' / ')
+    return `<li><button type="button" data-action="saved-word" data-index="${i}" aria-pressed="${activeWord === word}">
+      <span>${han(word.text)}<small>${esc(word.pinyin)}</small></span>
+      <span class="saved-gloss">${esc(word.local?.[1]?.[0])}${grade ? `<small>${grade}</small>` : ''}${type ? `<small>${esc(type)}</small>` : ''}</span>
+      ${icon('chevron-right')}</button></li>`
+  }).join('')}</ul>`
     : `<p class="muted empty">${bookmarks.length ? 'Không tìm thấy từ phù hợp.' : 'Bấm biểu tượng đánh dấu khi tra một từ để lưu vào đây.'}</p>`
 }
 
@@ -1234,7 +1287,8 @@ function toggleBookmark(word = activeWord, addOnly = false) {
   if (addOnly && savedIndex >= 0) return
   if (savedIndex < 0) {
     const english = lookup.get(word.text)?.[0]?.meanings
-    bookmarks.unshift({ ...word, ...(english?.length ? { english } : {}) })
+    const local = word.type && word.local ? [word.type, word.local[1]] : word.local
+    bookmarks.unshift({ text: word.text, pinyin: word.pinyin, local, ...(english?.length ? { english } : {}) })
     toast('Đã lưu từ vào sổ.')
   }
   else {
@@ -1252,12 +1306,18 @@ function toggleBookmark(word = activeWord, addOnly = false) {
   paintWord()
   main.querySelector('[data-action="bookmark"]')?.focus({ preventScroll: true })
 }
-function downloadWords() {
+async function downloadWords() {
+  const words = [...bookmarks]
+  await hskReady
   const csvCell = value => {
     const text = String(value ?? '')
     return '"' + (/^\s*[=+\-@\t\r]/.test(text) ? "'" : '') + text.replaceAll('"', '""') + '"'
   }
-  const csv = [['Hán tự', 'Pinyin', 'Từ loại', 'Nghĩa tiếng Việt', 'Nghĩa tiếng Anh (CC-CEDICT)'], ...bookmarks.map(word => [word.text, word.pinyin, word.local?.[0], word.local?.[1]?.join('; '), word.english?.join('; ')])]
+  const columns = ['Hán tự', 'Pinyin', 'Từ loại', 'Nghĩa tiếng Việt', 'Nghĩa tiếng Anh (CC-CEDICT)', 'Cấp HSK 3.0', 'Cấp HSK 2.0']
+  const csv = [columns, ...words.map(word => {
+    const levels = lookupHsk?.(word.text)
+    return [word.text, word.pinyin, word.local?.[0] || levels?.types.join(' / '), word.local?.[1]?.join('; '), word.english?.join('; '), hskBand(levels?.current), hskBand(levels?.previous)]
+  })]
     .map(row => row.map(csvCell).join(',')).join('\r\n')
   const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }))
   const link = Object.assign(document.createElement('a'), { href: url, download: 'han-ca-tu-vung.csv' })
@@ -1458,6 +1518,7 @@ app.addEventListener('click', event => {
   actions[target.dataset.action](target)
 })
 app.addEventListener('input', event => { if (event.target.id === 'saved-search') updateSavedList() })
+app.addEventListener('change', event => { if (event.target.id === 'saved-hsk') updateSavedList() })
 document.addEventListener('keydown', event => {
   if (screen !== 'study' || document.querySelector('dialog[open]') || event.altKey || event.ctrlKey || event.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) || event.target.isContentEditable) return
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {

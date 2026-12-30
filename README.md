@@ -76,5 +76,7 @@ Nếu không dùng tính năng lấy tự động, dán link rồi bấm **Mở 
 
 ## Nguồn dữ liệu
 
+- `data/hsk-levels.json` là bản rút gọn giữ Hán tự giản thể, cấp từ vựng và nhãn từ loại trong `official_definitions` từ [HSK Vocabulary Dataset của Chinese Typing Practice](https://chinese-typing-practice.com/data/), theo [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Dữ liệu lấy từ [snapshot c24f2d3](https://github.com/marpalo/hsk-vocabulary-dataset/tree/c24f2d32b6d03a39423eae871d3197df0df1edc8). Mỗi mục có cấp HSK 3.0 (đề cương 2025), HSK 2.0, rồi các chỉ số nhãn từ loại. Giá trị cấp `0` biểu thị mục vắng trong danh sách và `7` trong HSK 3.0 là nhóm chung 7–9. Hán Ca tra theo cả từ, có chuyển phồn thể khi cần. Từ loại trong câu xuất phát từ chú giải theo ngữ cảnh, còn các nhãn từ điển cho biết cách dùng thường gặp. Sổ từ lọc theo HSK 3.0 và CSV giữ từ loại cùng cấp của cả hai chuẩn.
+
 - `data/cedict.txt.gz` là bản tải CC-CEDICT chưa sửa đổi, được phân phối theo giấy phép [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). [Dự án CC-CEDICT](https://cc-cedict.org/wiki/) · [Bản tải MDBG](https://www.mdbg.net/chinese/dictionary?page=cc-cedict)
 - Dữ liệu thứ tự nét dùng gói [Hanzi Writer Data](https://github.com/chanind/hanzi-writer-data) từ [Make Me a Hanzi](https://github.com/skishore/makemeahanzi).

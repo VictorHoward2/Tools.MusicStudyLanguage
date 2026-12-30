@@ -121,6 +121,11 @@ main { max-width: 1480px; margin-inline: auto; padding: 29px clamp(20px, 3.3vw, 
 .word-feature { display: grid; justify-items: center; gap: 7px; padding: 16px 12px 13px; border: 1px solid #dbe8db; border-radius: 11px; background: #edf4e9; }
 .featured-han { font-size: 49px; letter-spacing: .045em; color: #285846; text-align: center; overflow-wrap: anywhere; word-break: break-word; }
 .word-pronunciation { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; color: #456d59; font-size: 13px; }
+.word-hsk { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; text-align: center; }
+.word-hsk small { color: #527261; font-size: 10px; }
+.hsk-badge { padding: 4px 7px; border-radius: 6px; background: #d8e9d8; color: #245744; font-size: 10px; font-weight: 600; }
+.hsk-previous { color: #486457; background: #fffefa; }
+.word-type { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 6px; color: #527261; font-size: 10px; }
 .sound-button { min-height: 27px; height: 27px; width: 27px; border-radius: 50%; border-color: #d0e2d2; background: #e0ecdf; }
 .sound-button svg { width: 14px; height: 14px; }
 .word-tabs { display: flex; gap: 2px; border-bottom: 1px solid #e6ebe1; margin: 11px 0 14px; }
@@ -188,6 +193,9 @@ main { max-width: 1480px; margin-inline: auto; padding: 29px clamp(20px, 3.3vw, 
 .saved-list button > span:nth-child(2) { min-width: 0; flex: 1; font-size: 11px; overflow-wrap: anywhere; }
 .saved-list button [lang] { font-size: 20px; overflow-wrap: anywhere; }
 .saved-list button small { color: #638071; font-size: 10px; }
+.saved-gloss small { display: block; margin-top: 3px; }
+.saved-hsk-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 9px; color: #4b695a; font-size: 11px; }
+.saved-hsk-filter select { border: 1px solid #dce6dc; border-radius: 7px; padding: 6px 8px; background: var(--paper); color: #244438; font-size: 11px; }
 .empty { padding: 15px 3px; }
 .review-hub-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 14px; margin-top: 23px; }
 .review-hub-card, .review-hub-lessons { padding: 18px; }
