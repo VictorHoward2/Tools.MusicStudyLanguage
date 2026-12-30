@@ -8,6 +8,7 @@ import { accountRoutes } from './accounts.js'
 import { localSpeech } from './local-speech.js'
 import { lyricsRoutes } from './lyrics-search.js'
 import { dictionaryParts } from './dictionary-parts.js'
+import { lookupVietnamese, parseCedict, parseVietnameseWiktionary } from './dictionary-data.js'
 
 try { process.loadEnvFile() } catch (error) { if (error.code !== 'ENOENT') throw error }
 
@@ -47,18 +48,10 @@ app.use('/api', express.json({ limit: '16kb' }), (req, res, next) => {
   next()
 })
 
-const dictionary = new Map()
-const rawDictionary = gunzipSync(readFileSync(new URL('./data/cedict.txt.gz', import.meta.url))).toString('utf8')
-for (const row of rawDictionary.split('\n')) {
-  const entry = /^([^\s]+) ([^\s]+) \[{1,2}([^\]]+)\]{1,2} \/(.+)\/$/.exec(row.trim())
-  if (!entry) continue
-  const [, traditional, simplified, reading, meanings] = entry
-  const item = { traditional, simplified, reading, meanings: meanings.split('/') }
-  for (const spelling of new Set([traditional, simplified])) {
-    if (!dictionary.has(spelling)) dictionary.set(spelling, [])
-    dictionary.get(spelling).push(item)
-  }
-}
+const readDictionary = name => gunzipSync(readFileSync(new URL(`./data/${name}`, import.meta.url))).toString('utf8')
+const dictionary = parseCedict(readDictionary('cedict.txt.gz'))
+const vietDirect = parseVietnameseWiktionary(readDictionary('viwiktionary-mandarin.jsonl.gz'))
+const vietViaEnglish = parseCedict(readDictionary('cvdict.u8.gz'))
 
 app.use('/api/speech', speech.router)
 app.use('/api/lyrics', lyricsRoutes())
@@ -68,6 +61,15 @@ app.get('/api/dictionary', (req, res) => {
   res.json(Array.from(word).length <= 40 ? (dictionary.get(word) ?? []).slice(0, 20) : [])
 })
 app.get('/api/dictionary/parts', (req, res) => res.json(dictionaryParts(req.query.word, dictionary)))
+app.get('/api/dictionary/lookup', (req, res) => {
+  const word = typeof req.query.word === 'string' ? req.query.word.trim() : ''
+  if (!word || [...word].length > 40) return res.json({ entries: [], vietnamese: null, parts: [] })
+  const entries = (dictionary.get(word) ?? []).slice(0, 20)
+  const vietnamese = lookupVietnamese(word, vietDirect, vietViaEnglish)
+  const parts = entries.length ? [] : dictionaryParts(word, dictionary)
+    .map(part => ({ ...part, vietnamese: lookupVietnamese(part.word, vietDirect, vietViaEnglish) }))
+  res.json({ entries, vietnamese, parts })
+})
 app.get('/api/strokes/:character', (req, res) => {
   const { character } = req.params
   if (!/^\p{Script=Han}$/u.test(character)) return res.sendStatus(404)

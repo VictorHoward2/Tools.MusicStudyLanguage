@@ -141,6 +141,11 @@ main { max-width: 1480px; margin-inline: auto; padding: 29px clamp(20px, 3.3vw, 
 .word-footer svg { color: #71977a; width: 13px; height: 13px; }
 .dictionary-extra { margin-top: 7px; color: #60766b; font-size: 10.5px; line-height: 1.6; }
 .dictionary-extra summary { cursor: pointer; }
+.dictionary-language { color: #2a5544; font-size: 13px; margin-bottom: 4px; }
+.dictionary-source { color: #536e60; font-size: 10px; line-height: 1.5; }
+.dictionary-source a, .dictionary-parts a { color: #315f4f; }
+.vietnamese-entries { margin: 0; color: #3d584c; font-size: 12px; }
+.vietnamese-entries p + p { margin-top: 3px; }
 .dictionary-entries { max-height: 210px; overflow: auto; margin: 7px 0 0; padding-left: 15px; }
 .dictionary-entries li + li { margin-top: 6px; }
 .dictionary-entries strong { color: #3c5b4d; font-size: 14px; }

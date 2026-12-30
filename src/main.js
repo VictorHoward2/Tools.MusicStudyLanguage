@@ -37,7 +37,6 @@ let config = { youtube: false, ai: false, localSpeech: null }
 let lookupVersion = 0
 let activeWord
 let lookup = new Map()
-const componentLookup = new Map()
 let lookupHsk
 let hskBand = () => ''
 let hskLoadFailed = false
@@ -483,7 +482,8 @@ function paintWord() {
       ${button('Cách viết', 'pen-line', 'writing', 'word-tab', `aria-pressed="${panelTab === 'writing'}"`)}
     </div>
     <div class="word-details">${panelTab === 'meaning' ? `
-      ${word.local ? `<ul class="definitions">${word.local[1].map(note => `<li>${esc(note)}</li>`).join('')}</ul>` : ''}
+      ${word.local ? `<h3 class="dictionary-language">Nghĩa tiếng Việt</h3><p class="dictionary-source">Chú giải của Hán Ca</p>
+        <ul class="definitions">${word.local[1].map(note => `<li>${esc(note)}</li>`).join('')}</ul>` : ''}
       <div id="dictionary"></div>`
       : `<div class="stroke-grid">${chars.map((character, i) => `<div class="stroke-item"><div class="stroke-square" id="stroke-${i}" aria-label="Thứ tự nét chữ ${esc(character)}"></div>${han(character)}</div>`).join('')}</div>
       <div class="stroke-actions">${button('Thứ tự nét', 'play', 'animate', 'secondary', 'disabled')}${button('Tập viết', 'pen-line', 'quiz', 'secondary', 'disabled')}</div>`}</div>
@@ -522,56 +522,70 @@ const hskReady = import('./hsk.js').then(hsk => {
   }
 })
 
+async function getDictionary(spelling) {
+  if (!lookup.has(spelling)) {
+    const response = await fetch(`/api/dictionary/lookup?word=${encodeURIComponent(spelling)}`)
+    if (!response.ok) throw Error()
+    lookup.set(spelling, await response.json())
+  }
+  return lookup.get(spelling)
+}
+
+function vietnameseSource(source, headword) {
+  return source === 'wiktionary'
+    ? `<a href="https://vi.wiktionary.org/wiki/${encodeURIComponent(headword)}" target="_blank" rel="noopener noreferrer">Wiktionary tiếng Việt</a> · trực tiếp Trung → Việt`
+    : '<a href="https://github.com/ph0ngp/CVDICT" target="_blank" rel="noopener noreferrer">CVDICT</a> · dịch qua tiếng Anh trung gian'
+}
+
+function vietnameseDefinitions(vietnamese) {
+  if (!vietnamese) return ''
+  const { source, entries } = vietnamese
+  return `<section class="dictionary-vietnamese">
+    <h3 class="dictionary-language">Nghĩa tiếng Việt</h3>
+    <ul class="dictionary-entries vietnamese-entries">${entries.map(entry => `<li>
+      ${entry.reading && entries.length > 1 ? `<small>${esc(entry.reading)}</small>` : ''}
+      ${entry.meanings.map(meaning => `<p>${esc(meaning)}</p>`).join('')}
+      <small class="dictionary-source">${vietnameseSource(source, entry.word)}</small>
+    </li>`).join('')}</ul>
+  </section>`
+}
+
 async function loadDictionary(word) {
   const version = ++lookupVersion
   const box = document.querySelector('#dictionary')
   try {
-    if (!lookup.has(word.text)) {
-      const response = await fetch(`/api/dictionary?word=${encodeURIComponent(word.text)}`)
-      if (!response.ok) throw Error()
-      lookup.set(word.text, await response.json())
-    }
+    const { entries, vietnamese, parts } = await getDictionary(word.text)
     if (version !== lookupVersion || !box.isConnected) return
-    const entries = lookup.get(word.text)
-    if (!entries.length) {
-      await showDictionaryParts(word, box, version)
-      return
-    }
-    box.innerHTML = `<details class="dictionary-extra" ${word.local ? '' : 'open'}><summary>CC-CEDICT · nghĩa tiếng Anh</summary>
-      <ul class="dictionary-entries">${entries.map(entry => `<li><div><strong>${han(entry.simplified)}${entry.traditional !== entry.simplified ? ` / ${han(entry.traditional)}` : ''}</strong> <small>${esc(entry.reading)}</small></div><span>${esc(entry.meanings.join(' · '))}</span></li>`).join('')}</ul></details>`
+    const hasVietnamese = Boolean(word.local || vietnamese)
+    const translated = word.local ? '' : vietnameseDefinitions(vietnamese)
+    const english = entries.length ? `<details class="dictionary-extra" ${hasVietnamese ? '' : 'open'}><summary>CC-CEDICT · nghĩa tiếng Anh</summary>
+      <ul class="dictionary-entries">${entries.map(entry => `<li><div><strong>${han(entry.simplified)}${entry.traditional !== entry.simplified ? ` / ${han(entry.traditional)}` : ''}</strong> <small>${esc(entry.reading)}</small></div><span>${esc(entry.meanings.join(' · '))}</span></li>`).join('')}</ul></details>` : ''
+    const missing = !hasVietnamese && !parts.length
+      ? `<p class="muted">${entries.length ? 'Chưa có nghĩa tiếng Việt cho từ này.' : 'Chưa tìm thấy giải nghĩa trong từ điển của Hán Ca.'}</p>` : ''
+    box.innerHTML = translated + english + dictionaryPartsHtml(parts, hasVietnamese) + missing
   } catch {
     if (box.isConnected && !word.local) box.innerHTML = '<p class="muted">Không thể tải từ điển. Chọn lại từ để thử lại.</p>'
   }
 }
 
-async function showDictionaryParts(word, box, version) {
-  const spelling = word.text
-  if ([...spelling].length > 1 && /^\p{Script=Han}+$/u.test(spelling)) {
-    if (!componentLookup.has(spelling)) {
-      const response = await fetch(`/api/dictionary/parts?word=${encodeURIComponent(spelling)}`)
-      if (!response.ok) throw Error()
-      componentLookup.set(spelling, await response.json())
-    }
-    if (!box.isConnected || version !== lookupVersion) return
-    const parts = componentLookup.get(spelling)
-    if (parts.length) {
-      box.innerHTML = `<section class="dictionary-parts">
-        <h3>Gợi ý tra từng phần</h3>
-        ${word.local ? '' : '<p>Chưa có giải nghĩa cho cả cụm. Các nghĩa dưới đây thuộc từng phần.</p>'}
-        <ul>${parts.map(part => {
-          const local = localGlossFor(part.word)
-          const reading = tokensFor({ text: part.word }).map(token => token.pinyin).join(' ')
-          const english = [...new Set(part.entries.flatMap(entry => entry.meanings))].slice(0, 4)
-          return `<li>
-            <div>${han(part.word)} <small>${esc(reading)}</small></div>
-            <p>${esc((local?.[1] ?? english).join(' · '))}</p>
-            <small>${local ? esc(local[0]) : 'CC-CEDICT · tiếng Anh'}</small>
-          </li>`
-        }).join('')}</ul></section>`
-      return
-    }
-  }
-  if (!word.local) box.innerHTML = '<p class="muted">Chưa tìm thấy giải nghĩa trong từ điển của Hán Ca.</p>'
+function dictionaryPartsHtml(parts, hasVietnamese) {
+  if (!parts.length) return ''
+  return `<section class="dictionary-parts">
+    <h3>Gợi ý tra từng phần</h3>
+    ${hasVietnamese ? '' : '<p>Chưa có nghĩa cho cả cụm. Các nghĩa dưới đây thuộc từng phần.</p>'}
+    <ul>${parts.map(part => {
+      const local = localGlossFor(part.word)
+      const vietnamese = part.vietnamese
+      const entries = vietnamese?.entries ?? part.entries
+      const meanings = local?.[1] ?? [...new Set(entries.flatMap(entry => entry.meanings))].slice(0, 4)
+      const source = local ? esc(local[0]) : vietnamese ? vietnameseSource(vietnamese.source, entries[0].word) : 'CC-CEDICT · tiếng Anh'
+      const reading = tokensFor({ text: part.word }).map(token => token.pinyin).join(' ')
+      return `<li>
+        <div>${han(part.word)} <small>${esc(reading)}</small></div>
+        <p>${esc(meanings.join(' · '))}</p>
+        <small>${source}</small>
+      </li>`
+    }).join('')}</ul></section>`
 }
 
 async function loadStrokes(chars) {
@@ -1319,7 +1333,7 @@ function toggleBookmark(word = activeWord, addOnly = false) {
   const savedIndex = bookmarks.findIndex(item => wordKey(item) === wordKey(word))
   if (addOnly && savedIndex >= 0) return
   if (savedIndex < 0) {
-    const english = lookup.get(word.text)?.[0]?.meanings
+    const english = lookup.get(word.text)?.entries[0]?.meanings
     const local = word.type && word.local ? [word.type, word.local[1]] : word.local
     bookmarks.unshift({ text: word.text, pinyin: word.pinyin, local, ...(english?.length ? { english } : {}) })
     toast('Đã lưu từ vào sổ.')
@@ -1428,6 +1442,7 @@ function renderReview() {
         : button('Lật thẻ', 'eye', 'review-reveal', 'primary')}</div>`
       : `<p class="review-result">Đã nhớ <strong>${remembered}</strong> ${unit} · Cần ôn lại <strong>${retry.length}</strong> ${unit}</p>
         <div class="modal-actions">${retry.length ? button('Ôn lại thẻ chưa nhớ', 'rotate-ccw', 'review-retry', 'primary') : ''}${button('Xong', 'check', 'close', retry.length ? 'secondary' : 'primary')}</div>`}`
+  if (card && revealed && !card.source && !(card.local ?? localGlossFor(card.text))) renderReviewVietnamese(card)
 }
 
 function reviewAnswer(card) {
@@ -1439,6 +1454,17 @@ function reviewAnswer(card) {
   return `<div class="word-pronunciation">${esc(reading)}${iconButton('Nghe phát âm', 'volume-2', 'review-speak', 'icon-button sound-button')}</div>
     <div class="review-meaning">${esc(meaning || (card.source ? 'Câu này chưa có bản dịch tiếng Việt.' : 'Mở sổ từ để tra nghĩa của từ này.'))}</div>
     ${grammar.length ? `<ul class="review-patterns">${grammar.map(item => `<li><strong>${esc(item.pattern)}</strong><p>${esc(item.detail)}</p></li>`).join('')}</ul>` : ''}`
+}
+
+async function renderReviewVietnamese(card) {
+  const box = reviewDialog.querySelector('.review-meaning')
+  try {
+    const { vietnamese } = await getDictionary(card.text)
+    if (!box?.isConnected || !reviewDialog.open || !vietnamese) return
+    const entry = vietnamese.entries[0]
+    const meanings = [...new Set(vietnamese.entries.flatMap(item => item.meanings))].slice(0, 5)
+    box.innerHTML = `${esc(meanings.join(' · '))}<p class="dictionary-source">${vietnameseSource(vietnamese.source, entry.word)}</p>`
+  } catch { /* the review card keeps its stored meaning */ }
 }
 
 function rateReview(remembered) {
