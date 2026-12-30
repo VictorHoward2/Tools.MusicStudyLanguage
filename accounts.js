@@ -5,6 +5,7 @@ import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { promisify } from 'node:util'
 import { z } from 'zod'
+import { publicOriginForRequest } from './request-origin.js'
 
 const minute = 60_000
 const sessionLife = 7 * 24 * 60 * minute
@@ -56,7 +57,7 @@ const changes = z.strictObject({
 })
 const emptyProfile = { lessons: {}, bookmarks: {}, positions: {}, completed: {}, review: {}, settings: {} }
 
-export function accountRoutes({ dbPath, publicOrigin }) {
+export function accountRoutes({ dbPath, publicOrigin, legacyOrigin }) {
   if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(dbPath)
   db.exec(`
@@ -131,7 +132,7 @@ export function accountRoutes({ dbPath, publicOrigin }) {
     const site = req.get('sec-fetch-site')
     const origin = req.get('origin')
     if (req.get('x-han-ca') !== '1' || (site && site !== 'same-origin') ||
-      (origin && origin !== (publicOrigin || `http://${req.get('host')}`))) return res.sendStatus(403)
+      (origin && origin !== publicOriginForRequest(req, publicOrigin, legacyOrigin))) return res.sendStatus(403)
     next()
   })
   const smallJson = express.json({ limit: '2kb' })
