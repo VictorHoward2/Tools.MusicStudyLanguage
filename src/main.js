@@ -68,6 +68,7 @@ let profileSync
 let syncStatus = 'saved'
 let authMode = 'login'
 let afterAuth
+let activationToken
 let libraryPage = 1
 let libraryRequest = 0
 let publications = new Map()
@@ -261,6 +262,14 @@ function activateAccount(user, transfer = false) {
 }
 
 function paintAuth() {
+  if (authMode === 'activate') {
+    authDialog.innerHTML = `<form id="auth-form"><div class="modal-heading"><div><h2 id="auth-title">Kích hoạt tài khoản</h2>
+      <p>Đặt mật khẩu để bắt đầu dùng tài khoản Hán Ca của cậu.</p></div>${iconButton('Đóng', 'x', 'close')}</div>
+      <label class="field">Mật khẩu mới<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>
+      <p class="hint">Mật khẩu cần ít nhất 12 ký tự.</p><p class="form-error" id="auth-error" role="alert" hidden></p>
+      <div class="modal-actions"><button class="primary" type="submit">Kích hoạt</button></div></form>`
+    return
+  }
   const signedIn = account && syncStatus !== 'expired'
   const registering = authMode === 'register'
   const guest = readState()
@@ -309,17 +318,21 @@ authDialog.addEventListener('submit', async event => {
   submit.disabled = true
   for (const button of form.querySelectorAll('[data-action="auth-mode"], [data-action="close"]')) button.disabled = true
   try {
-    const user = await accountRequest(mode, 'POST', { username: personal.get('username'), password: personal.get('password') })
+    const payload = mode === 'activate' ? { token: activationToken, password: personal.get('password') }
+      : { username: personal.get('username'), password: personal.get('password') }
+    const user = await accountRequest(mode, 'POST', payload)
     const callback = afterAuth
     activateAccount(user, personal.has('transfer'))
     authDialog.close()
     afterAuth = undefined
     callback?.()
-    toast(mode === 'register' ? 'Đã tạo tài khoản.' : 'Đã đăng nhập.')
+    if (mode === 'activate') { activationToken = undefined; navigate(user.admin ? 'admin' : 'study') }
+    toast(mode === 'activate' ? 'Đã kích hoạt tài khoản.' : mode === 'register' ? 'Đã tạo tài khoản.' : 'Đã đăng nhập.')
   } catch (error) {
     authError({
       400: 'Tên đăng nhập hoặc mật khẩu chưa đúng định dạng.',
       401: 'Tên đăng nhập hoặc mật khẩu không đúng.',
+      404: 'Liên kết kích hoạt đã dùng hoặc đã hết hạn.',
       409: 'Tên đăng nhập đã được sử dụng.',
       429: 'Có quá nhiều lần thử. Hãy đợi một lúc rồi thử lại.',
     }[error.status] ?? 'Chưa kết nối được với máy chủ. Hãy thử lại.')
@@ -2025,11 +2038,19 @@ document.addEventListener('keydown', event => {
   }
 })
 window.speechSynthesis?.getVoices()
+const activation = /^#kich-hoat=([a-f0-9]{64})$/.exec(location.hash)
+if (activation) history.replaceState(null, '', location.pathname + location.search)
 navigate(location.hash === '#quan-tri' ? 'admin' : 'study')
 try {
   const session = await accountRequest('session')
   if (!account && !authDialog.open) activateAccount(session)
 } catch { /* guests can use the classroom */ }
+if (activation) {
+  activationToken = activation[1]
+  authMode = 'activate'
+  paintAuth()
+  authDialog.showModal()
+}
 try {
   const response = await fetch('/api/config')
   if (response.ok) config = await response.json()

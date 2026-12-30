@@ -58,6 +58,24 @@ const emptyProfile = { lessons: {}, bookmarks: {}, positions: {}, completed: {},
 const publicationId = /^pub-[a-f0-9-]{36}$/
 const searchKey = value => value.toLowerCase().normalize('NFD').replace(/\p{Mark}/gu, '').replaceAll('đ', 'd')
 
+export function provisionAccount(dbPath, username) {
+  if (!usernamePattern.test(username)) throw new Error('Invalid account username')
+  const db = new DatabaseSync(dbPath)
+  db.exec('PRAGMA busy_timeout = 2500; PRAGMA foreign_keys = ON; BEGIN IMMEDIATE')
+  try {
+    const created = db.prepare('INSERT INTO accounts (username, salt, password_hash, profile) VALUES (?, ?, ?, ?)')
+      .run(username, randomBytes(16).toString('hex'), randomBytes(64).toString('hex'), JSON.stringify(emptyProfile))
+    const token = randomBytes(32).toString('hex')
+    db.prepare('INSERT INTO account_activations (account_id, token_hash, expires) VALUES (?, ?, ?)')
+      .run(created.lastInsertRowid, digest(token), Date.now() + 24 * 60 * minute)
+    db.exec('COMMIT')
+    return { id: created.lastInsertRowid, token }
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  } finally { db.close() }
+}
+
 function publicLesson(item) {
   const { title, video, lines } = item
   return { title, video, lines: lines.map(({ text, start, end }) => ({ text, start, end })) }
@@ -84,6 +102,11 @@ export function accountRoutes({ dbPath, publicOrigin, admins = [] }) {
       expires INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires);
+    CREATE TABLE IF NOT EXISTS account_activations (
+      account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+      token_hash TEXT UNIQUE NOT NULL,
+      expires INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS publications (
       id TEXT PRIMARY KEY,
       owner_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -107,6 +130,10 @@ export function accountRoutes({ dbPath, publicOrigin, admins = [] }) {
     );
   `)
   const byUsername = db.prepare('SELECT id, username, salt, password_hash, profile FROM accounts WHERE username = ?')
+  const byActivation = db.prepare(`SELECT accounts.id, accounts.username, accounts.profile FROM account_activations
+    JOIN accounts ON accounts.id = account_id WHERE token_hash = ? AND expires > ?`)
+  const consumeActivation = db.prepare('DELETE FROM account_activations WHERE token_hash = ? AND expires > ?')
+  const setCredentials = db.prepare('UPDATE accounts SET salt = ?, password_hash = ? WHERE id = ?')
   const bySession = db.prepare(`
     SELECT accounts.id, accounts.username, accounts.profile FROM sessions
     JOIN accounts ON accounts.id = sessions.account_id WHERE token_hash = ? AND expires > ?
@@ -237,6 +264,30 @@ export function accountRoutes({ dbPath, publicOrigin, admins = [] }) {
   }
   router.post('/register', smallJson, credentialEndpoint(true))
   router.post('/login', smallJson, credentialEndpoint(false))
+  router.post('/activate', smallJson, async (req, res) => {
+    const { token, password } = req.body ?? {}
+    if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token) || typeof password !== 'string' ||
+      [...password].length < 12 || Buffer.byteLength(password) > 256) return res.sendStatus(400)
+    if (running >= 2 || !consume(`activate:${req.ip}`, 12, 15 * minute)) return res.sendStatus(429)
+    const tokenHash = digest(token)
+    const account = byActivation.get(tokenHash, Date.now())
+    if (!account) return res.sendStatus(404)
+    const salt = randomBytes(16)
+    let key
+    running++
+    try { key = await deriveKey(password, salt, 64, scryptOptions) } finally { running-- }
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const used = consumeActivation.run(tokenHash, Date.now()).changes
+      if (used) setCredentials.run(salt.toString('hex'), key.toString('hex'), account.id)
+      db.exec('COMMIT')
+      if (!used) return res.sendStatus(404)
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+    return openSession(req, res, account)
+  })
   router.get('/session', (req, res) => {
     const account = accountFor(req)
     return account ? res.json(sessionData(account)) : res.sendStatus(401)
