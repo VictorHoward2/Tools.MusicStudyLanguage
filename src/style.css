@@ -213,6 +213,21 @@ main { max-width: 1480px; margin-inline: auto; padding: 29px clamp(20px, 3.3vw, 
 .guest-lesson-note strong { color: var(--forest); font-size: 13px; }
 .guest-lesson-note p { margin-top: 4px; color: var(--subtle); font-size: 11px; line-height: 1.5; }
 .lesson-sharing { display: flex; justify-content: flex-end; margin-top: 12px; }
+.admin-card { margin-top: 21px; padding: clamp(12px, 3vw, 24px); }
+.admin-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.admin-tabs [aria-pressed="true"] { border-color: #8cb29e; background: #e6f0e6; }
+.admin-search { display: grid; grid-template-columns: minmax(0, 2fr) minmax(125px, 1fr) auto; align-items: end; gap: 9px; }
+.admin-search label { display: grid; gap: 5px; color: #39594b; font-size: 12px; }
+.admin-search input, .admin-search select { min-width: 0; width: 100%; height: 39px; padding: 6px 9px; border: 1px solid #dce6dc; border-radius: 8px; background: var(--paper); color: var(--forest); font: inherit; }
+.admin-status:not(:empty) { margin-top: 12px; }
+.admin-list { display: grid; padding: 0; margin: 12px 0 0; list-style: none; }
+.admin-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); }
+.admin-list li > div { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.admin-list h3 { color: var(--forest); font-size: 14px; }
+.admin-list p { margin-top: 4px; color: var(--subtle); font-size: 11px; line-height: 1.5; }
+.admin-list .admin-reason { color: #335547; white-space: pre-wrap; }
+.admin-badge { padding: 4px 7px; border-radius: 6px; background: #e4eee4; color: #285943; font-size: 11px; }
+.admin-badge[data-state="1"], .admin-badge[data-state="2"] { background: #f4e9df; color: #644734; }
 #public-library { margin-top: 10px; color: var(--subtle); font-size: 12px; }
 .visibility-options { display: grid; gap: 8px; margin: 13px 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
 .visibility-options legend { color: var(--forest); font-size: 12px; font-weight: 600; }
@@ -334,6 +349,8 @@ input[type="checkbox"] { accent-color: #286451; }
   .hero h1 { font-size: clamp(37px, 6.8vw, 57px); }
 }
 @media (max-width: 640px) {
+  .admin-search { grid-template-columns: minmax(0, 1fr) auto; }
+  .admin-search label:first-child { grid-column: 1 / -1; }
   main { padding: 15px 13px 33px; }
   .topbar { min-height: 59px; padding: 8px 13px; }
   .breadcrumb { gap: 8px; font-size: 11px; }

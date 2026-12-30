@@ -85,10 +85,13 @@ test('publications require owner consent and expose only the shared lesson field
     const owner = await register('owner-fixture')
     const other = await register('other-fixture')
     const admin = await register('moderator-fixture')
+    assert.equal((await request('admin/publications')).status, 401)
+    assert.equal((await request('admin/history', 'GET', other)).status, 403)
     const patch = value => request('profile', 'PATCH', owner, { lessons: { 'own-lesson': value } })
     const publish = (session, authorized = true) => request('library/publish/own-lesson', 'POST', session, { authorized })
     assert.equal((await patch(fixture)).status, 204)
     assert.deepEqual((await get('library')).items, [])
+    assert.deepEqual((await get('admin/publications', admin)).items, [])
     assert.equal((await publish({})).status, 401)
     assert.equal((await publish(other)).status, 404)
     assert.equal((await publish(owner, false)).status, 400)
@@ -102,11 +105,32 @@ test('publications require owner consent and expose only the shared lesson field
     assert.equal((await request(route, 'DELETE', other)).status, 403)
     assert.equal((await patch({ ...fixture, title: 'Câu đã sửa' })).status, 204)
     assert.equal((await get(route)).title, 'Câu đã sửa')
+    assert.equal((await get('admin/publications?q=cau%20da%20sua&status=public', admin)).items[0].id, id)
+    const hide = `admin/publications/${id}/hide`
+    const restore = `admin/publications/${id}/restore`
+    assert.equal((await request(hide, 'POST', owner, { reason: 'Owner cannot moderate' })).status, 403)
+    assert.equal((await request(hide, 'POST', admin, { reason: 'Cần kiểm tra nội dung' })).status, 204)
+    assert.equal((await request(hide, 'POST', admin)).status, 409)
+    assert.equal((await request(route)).status, 404)
+    const [hidden] = (await get('admin/publications?status=hidden', admin)).items
+    assert.equal(hidden.id, id)
+    assert.equal(hidden.restorable, 1)
+    assert.equal(Object.hasOwn(hidden, 'content'), false)
+    assert.equal((await patch({ ...fixture, title: 'Bản sửa riêng tư' })).status, 204)
+    assert.equal((await request(restore, 'POST', admin, { reason: 'Đã kiểm tra' })).status, 204)
+    assert.equal((await get(route)).title, 'Câu đã sửa')
+    const history = (await get('admin/history', admin)).items
+    assert.deepEqual(history.map(row => [row.action, row.reason, row.admin]), [
+      ['restore', 'Đã kiểm tra', 'moderator-fixture'], ['hide', 'Cần kiểm tra nội dung', 'moderator-fixture'],
+    ])
     assert.equal((await request(route, 'DELETE', owner)).status, 204)
     assert.equal((await request(route)).status, 404)
     const again = await (await publish(owner)).json()
     assert.equal((await request(`library/${again.id}`, 'DELETE', admin)).status, 204)
     assert.equal((await publish(owner)).status, 409)
+    assert.equal((await request(`library/${again.id}`, 'DELETE', owner)).status, 204)
+    assert.equal((await request(`admin/publications/${again.id}/restore`, 'POST', admin, {})).status, 409)
+    assert.equal((await get('admin/publications?status=withdrawn', admin)).items[0].id, again.id)
     assert.ok((await get('session', owner)).profile.lessons[fixture.id])
     assert.deepEqual((await get('library')).items, [])
     const another = { ...fixture, id: 'delete-fixture' }

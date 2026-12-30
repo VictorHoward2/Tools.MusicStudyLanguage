@@ -56,6 +56,7 @@ const changes = z.strictObject({
 })
 const emptyProfile = { lessons: {}, bookmarks: {}, positions: {}, completed: {}, review: {}, settings: {} }
 const publicationId = /^pub-[a-f0-9-]{36}$/
+const searchKey = value => value.toLowerCase().normalize('NFD').replace(/\p{Mark}/gu, '').replaceAll('đ', 'd')
 
 function publicLesson(item) {
   const { title, video, lines } = item
@@ -65,6 +66,7 @@ function publicLesson(item) {
 export function accountRoutes({ dbPath, publicOrigin, admins = [] }) {
   if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(dbPath)
+  db.function('publication_search_key', { deterministic: true }, searchKey)
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 2500;
@@ -94,6 +96,15 @@ export function accountRoutes({ dbPath, publicOrigin, admins = [] }) {
       UNIQUE(owner_id, lesson_id)
     );
     CREATE INDEX IF NOT EXISTS publication_listing ON publications(hidden, published_at DESC, id DESC);
+    CREATE TABLE IF NOT EXISTS moderation_history (
+      id INTEGER PRIMARY KEY,
+      publication_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      admin_username TEXT NOT NULL,
+      action TEXT NOT NULL CHECK(action IN ('hide', 'restore')),
+      reason TEXT NOT NULL,
+      happened_at INTEGER NOT NULL
+    );
   `)
   const byUsername = db.prepare('SELECT id, username, salt, password_hash, profile FROM accounts WHERE username = ?')
   const bySession = db.prepare(`
@@ -113,7 +124,20 @@ export function accountRoutes({ dbPath, publicOrigin, admins = [] }) {
   const updatePublication = db.prepare('UPDATE publications SET title = ?, line_count = ?, content = ? WHERE owner_id = ? AND lesson_id = ? AND hidden = 0')
   const removePublication = db.prepare('DELETE FROM publications WHERE id = ?')
   const removeOwnedPublication = db.prepare('DELETE FROM publications WHERE owner_id = ? AND lesson_id = ? AND hidden = 0')
-  const hidePublication = db.prepare("UPDATE publications SET hidden = 1, content = '{}', title = '', line_count = 0 WHERE id = ?")
+  const setPublicationHidden = db.prepare('UPDATE publications SET hidden = ? WHERE id = ?')
+  const withdrawPublication = db.prepare("UPDATE publications SET hidden = 2, content = '{}' WHERE owner_id = ? AND lesson_id = ? AND hidden = 1")
+  const logModeration = db.prepare('INSERT INTO moderation_history (publication_id, title, admin_username, action, reason, happened_at) VALUES (?, ?, ?, ?, ?, ?)')
+  const adminPublications = db.prepare(`
+    SELECT publications.id, title, line_count AS lineCount, hidden, published_at AS publishedAt, accounts.username AS owner,
+      (hidden = 1 AND content <> '{}') AS restorable
+    FROM publications JOIN accounts ON accounts.id = owner_id
+    WHERE (? = -1 OR hidden = ?) AND instr(publication_search_key(title || ' ' || username || ' ' || publications.id), ?) > 0
+    ORDER BY published_at DESC, publications.id DESC LIMIT 25 OFFSET ?
+  `)
+  const moderationHistory = db.prepare(`
+    SELECT id, publication_id AS publicationId, title, admin_username AS admin, action, reason, happened_at AS happenedAt
+    FROM moderation_history ORDER BY id DESC LIMIT 25 OFFSET ?
+  `)
 
   const router = express.Router()
   const cookieName = publicOrigin?.startsWith('https:') ? '__Host-han_ca' : 'han_ca'
@@ -163,6 +187,30 @@ export function accountRoutes({ dbPath, publicOrigin, admins = [] }) {
     next()
   })
   const smallJson = express.json({ limit: '2kb' })
+  function pageOffset(raw = '1') {
+    return typeof raw === 'string' && /^[1-9]\d{0,4}$/.test(raw) ? (Number(raw) - 1) * 24 : null
+  }
+
+  function pageResult(rows) {
+    return { items: rows.slice(0, 24), hasNext: rows.length > 24 }
+  }
+
+  function moderate(id, account, action, reason) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const row = publication.get(id)
+      const canChange = row && (action === 'hide' ? row.hidden === 0 : row.hidden === 1 && row.content !== '{}')
+      if (canChange) {
+        setPublicationHidden.run(action === 'hide' ? 1 : 0, row.id)
+        logModeration.run(row.id, row.title, account.username, action, reason, Date.now())
+      }
+      db.exec('COMMIT')
+      return canChange ? 204 : row ? 409 : 404
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
   function credentialEndpoint(register) {
     return async (req, res) => {
       const username = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : ''
@@ -201,10 +249,9 @@ export function accountRoutes({ dbPath, publicOrigin, admins = [] }) {
     return res.clearCookie(cookieName, cookie).sendStatus(204)
   })
   router.get('/library', (req, res) => {
-    const raw = req.query.page ?? '1'
-    if (typeof raw !== 'string' || !/^[1-9]\d{0,4}$/.test(raw)) return res.sendStatus(400)
-    const rows = listPublications.all((Number(raw) - 1) * 24)
-    res.json({ items: rows.slice(0, 24), hasNext: rows.length > 24 })
+    const offset = pageOffset(req.query.page)
+    if (offset === null) return res.sendStatus(400)
+    res.json(pageResult(listPublications.all(offset)))
   })
   router.get('/library/mine', (req, res) => {
     const account = accountFor(req)
@@ -235,11 +282,39 @@ export function accountRoutes({ dbPath, publicOrigin, admins = [] }) {
     const account = accountFor(req)
     if (!account || req.get('x-han-ca-user') !== account.username) return res.sendStatus(401)
     const row = publicationId.test(req.params.id) && publication.get(req.params.id)
-    if (!row || row.hidden) return res.sendStatus(404)
-    if (row.owner_id === account.id) removePublication.run(row.id)
-    else if (isAdmin(account)) hidePublication.run(row.id)
+    if (!row) return res.sendStatus(404)
+    if (row.owner_id === account.id) {
+      if (row.hidden) withdrawPublication.run(account.id, row.lesson_id)
+      else removePublication.run(row.id)
+    } else if (isAdmin(account) && !row.hidden) return res.sendStatus(moderate(row.id, account, 'hide', ''))
     else return res.sendStatus(403)
     res.sendStatus(204)
+  })
+  router.use('/admin', (req, res, next) => {
+    const account = accountFor(req)
+    if (!account) return res.sendStatus(401)
+    if (!isAdmin(account)) return res.sendStatus(403)
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.get('x-han-ca-user') !== account.username) return res.sendStatus(401)
+    res.locals.admin = account
+    next()
+  })
+  router.get('/admin/publications', (req, res) => {
+    const { q = '', status = 'all' } = req.query
+    const offset = pageOffset(req.query.page)
+    if (offset === null || typeof q !== 'string' || q.length > 100 || !['all', 'public', 'hidden', 'withdrawn'].includes(status)) return res.sendStatus(400)
+    const visibility = { all: -1, public: 0, hidden: 1, withdrawn: 2 }[status]
+    res.json(pageResult(adminPublications.all(visibility, visibility, searchKey(q.trim()), offset)))
+  })
+  router.get('/admin/history', (req, res) => {
+    const offset = pageOffset(req.query.page)
+    if (offset === null) return res.sendStatus(400)
+    res.json(pageResult(moderationHistory.all(offset)))
+  })
+  router.post('/admin/publications/:id/:action', smallJson, (req, res) => {
+    const { id, action } = req.params
+    const reason = req.body?.reason ?? ''
+    if (!publicationId.test(id) || !['hide', 'restore'].includes(action) || typeof reason !== 'string' || reason.length > 300) return res.sendStatus(400)
+    res.sendStatus(moderate(id, res.locals.admin, action, reason.trim()))
   })
   router.patch('/profile', (req, res, next) => {
     if (!accountFor(req)) return res.sendStatus(401)
@@ -266,7 +341,10 @@ export function accountRoutes({ dbPath, publicOrigin, admins = [] }) {
     try {
       setProfile.run(serialized, account.id)
       for (const [key, value] of Object.entries(parsed.data.lessons ?? {})) {
-        if (value === null) removeOwnedPublication.run(account.id, key)
+        if (value === null) {
+          removeOwnedPublication.run(account.id, key)
+          withdrawPublication.run(account.id, key)
+        }
         else if (ownedPublication.get(account.id, key)) updatePublication.run(value.title, value.lines.length, JSON.stringify(publicLesson(value)), account.id, key)
       }
       db.exec('COMMIT')

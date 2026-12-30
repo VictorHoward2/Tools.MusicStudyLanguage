@@ -9,6 +9,7 @@ import { audioFormat, audioLimit, loadAudio, removeAudio, saveAudio } from './au
 import { accountRequest, includeGuestData, profileFromState, startProfileSync, stateFromProfile } from './account.js'
 import { pronunciationMatch } from './pronunciation.js'
 import { canRecord, recordLocally, segmentsToVtt, transcribeLocally } from './local-speech.js'
+import { renderAdmin } from './admin.js'
 import './style.css'
 
 const icons = import.meta.glob('/node_modules/lucide-static/icons/{audio-lines,music-2,library-big,book-open,book-search,bookmark,circle-help,chevron-right,arrow-up-right,headphones,plus,volume-2,arrow-left,arrow-right,pen-line,sparkles,upload,link-2,x,check,play,rotate-ccw,languages,list,align-left,type,download,search,eye,eye-off,menu,user-round,log-out,mic,square}.svg', { eager: true, query: '?raw', import: 'default' })
@@ -111,6 +112,7 @@ app.innerHTML = `
       ${button('Từ điển', 'book-search', 'dictionary', 'nav-item')}
       ${button('Ôn tập', 'rotate-ccw', 'review-hub', 'nav-item')}
       ${button('Từ đã lưu', 'bookmark', 'saved', 'nav-item')}
+      ${button('Quản trị', 'user-round', 'admin', 'nav-item', 'hidden')}
     </nav>
     <div class="sidebar-bottom">
       <div class="language"><span class="language-mark" lang="zh">中</span><span><strong>Tiếng Trung</strong><small>Quan Thoại · 简体 / 繁體</small></span></div>
@@ -216,6 +218,7 @@ function paintAccount() {
   const label = { saving: 'Đang đồng bộ', saved: 'Đã đồng bộ', error: 'Chưa đồng bộ', expired: 'Cần đăng nhập lại' }[syncStatus]
   const element = document.querySelector('#account-control')
   const hasFocus = element.contains(document.activeElement)
+  document.querySelector('nav [data-action="admin"]').hidden = !account?.admin || syncStatus === 'expired'
   element.innerHTML = account
     ? button(esc(account.username), 'user-round', 'account', 'secondary top-account', `title="${label}"`)
     : button('Đăng nhập', 'user-round', 'account', 'secondary top-account')
@@ -369,9 +372,11 @@ function navigate(view) {
     catalogRequest?.abort()
   }
   screen = view
+  if (view === 'admin' && location.hash !== '#quan-tri') history.replaceState(null, '', '#quan-tri')
+  if (view !== 'admin' && location.hash === '#quan-tri') history.replaceState(null, '', location.pathname + location.search)
   app.classList.remove('nav-open')
   document.querySelector('.mobile-menu').setAttribute('aria-expanded', 'false')
-  document.querySelector('#crumb').textContent = { study: 'Phòng học', library: 'Thư viện bài hát', dictionary: 'Từ điển', saved: 'Từ đã lưu', 'review-hub': 'Ôn tập' }[view]
+  document.querySelector('#crumb').textContent = { study: 'Phòng học', library: 'Thư viện bài hát', dictionary: 'Từ điển', saved: 'Từ đã lưu', 'review-hub': 'Ôn tập', admin: 'Quản trị' }[view]
   for (const tab of app.querySelectorAll('.nav-item[data-action]')) {
     if (tab.dataset.action === view) tab.setAttribute('aria-current', 'page')
     else tab.removeAttribute('aria-current')
@@ -381,6 +386,7 @@ function navigate(view) {
   if (view === 'dictionary') renderCatalog()
   if (view === 'saved') renderSaved()
   if (view === 'review-hub') renderReviewHub()
+  if (view === 'admin') renderAdmin(main, { account: syncStatus === 'expired' ? undefined : account, button, esc })
 }
 
 function renderStudy() {
@@ -736,8 +742,7 @@ async function loadLibrary() {
     if (!items.length && libraryPage > 1) { libraryPage--; return loadLibrary() }
     box.innerHTML = items.length ? `<div class="library-grid">${items.map(item => `<article class="card library-item"><span class="section-icon mint">${icon('music-2')}</span>
       <div><h3>${esc(item.title)}</h3><p>${item.lineCount} câu</p></div>
-      ${iconButton('Mở bài công khai', 'arrow-up-right', 'open-public-lesson', 'icon-button', `data-id="${esc(item.id)}"`)}
-      ${account?.admin ? button('Gỡ', '', 'moderate-lesson', 'text-button library-delete', `data-id="${esc(item.id)}"`) : ''}</article>`).join('')}</div>
+      ${iconButton('Mở bài công khai', 'arrow-up-right', 'open-public-lesson', 'icon-button', `data-id="${esc(item.id)}"`)}</article>`).join('')}</div>
       ${libraryPage > 1 || hasNext ? `<div class="catalog-pagination">${button('Trang trước', 'arrow-left', 'public-page', 'secondary', `data-step="-1" ${libraryPage === 1 ? 'disabled' : ''}`)}<span>Trang ${libraryPage}</span>${button('Trang sau', 'arrow-right', 'public-page', 'secondary', `data-step="1" ${hasNext ? '' : 'disabled'}`)}</div>` : ''}`
       : '<p class="muted empty">Chưa có bài do cộng đồng đăng.</p>'
   } catch {
@@ -776,7 +781,7 @@ function showLessonDialog(title, body, label) {
 
 function openLessonDialog(mode, id) {
   const item = lessons.find(song => song.id === id)
-  if (!item && mode !== 'moderate') return
+  if (!item) return
   lessonOperation = { mode, id, audio: item?.audio }
   if (mode === 'edit') {
     const timed = item.lines.every(line => Number.isFinite(line.start) && line.end > line.start)
@@ -788,8 +793,6 @@ function openLessonDialog(mode, id) {
       <p class="hint">${timed ? 'Giữ các dòng mốc thời gian nếu muốn phát theo câu. ' : ''}Tiến độ và bản dịch của các câu bị thay đổi sẽ được đặt lại. Nếu bài đang công khai, bản công khai cũng được cập nhật.</p>`, 'Lưu thay đổi')
   } else if (mode === 'delete') {
     showLessonDialog('Xóa bài hát', `<p class="hint">Xóa <strong>${esc(item.title)}</strong> cùng tiến độ và các bản dịch của bài. Nếu đã đăng, bài cũng sẽ được gỡ khỏi thư viện chung.</p>`, 'Xóa bài')
-  } else if (mode === 'moderate') {
-    showLessonDialog('Gỡ bài công khai', '<p class="hint">Bài sẽ biến mất khỏi thư viện chung. Bản riêng của người đăng vẫn ở trong tài khoản của họ.</p>', 'Gỡ bài')
   } else {
     const current = publications.get(id)
     showLessonDialog('Quyền xem bài', `<p class="hint">${esc(item.title)}</p>
@@ -797,7 +800,8 @@ function openLessonDialog(mode, id) {
         <label><input type="radio" name="visibility" value="private" ${!current || current.hidden ? 'checked' : ''}><span><strong>Riêng tư</strong><small>Chỉ cậu xem được trong tài khoản của mình.</small></span></label>
         <label><input type="radio" name="visibility" value="public" ${current && !current.hidden ? 'checked' : ''} ${current?.hidden ? 'disabled' : ''}><span><strong>Công khai</strong><small>Tên, lời và link YouTube nếu có sẽ xuất hiện trong thư viện chung.</small></span></label>
       </fieldset>
-      ${current?.hidden ? '<p class="hint">Quản trị viên đã gỡ bài này khỏi thư viện chung.</p>' : ''}
+      ${current?.hidden === 1 ? '<p class="hint">Quản trị viên đã gỡ bài này. Nếu cậu chọn rút bài, admin sẽ không thể khôi phục bản công khai.</p>' : ''}
+      ${current?.hidden === 2 ? '<p class="hint">Cậu đã rút bản công khai khỏi thư viện chung.</p>' : ''}
       <label class="consent" data-publish-confirm hidden><input type="checkbox" name="authorized"> Mình có quyền chia sẻ nội dung bài này.</label>`, 'Lưu riêng tư')
     lessonOperation.publication = current
     updateVisibilityForm()
@@ -810,7 +814,7 @@ function updateVisibilityForm() {
   const confirm = isPublic && !lessonOperation.publication
   form.querySelector('[data-publish-confirm]').hidden = !confirm
   form.elements.authorized.required = confirm
-  form.querySelector('[type="submit"]').textContent = confirm ? 'Đăng công khai' : isPublic ? 'Giữ công khai' : 'Lưu riêng tư'
+  form.querySelector('[type="submit"]').textContent = confirm ? 'Đăng công khai' : isPublic ? 'Giữ công khai' : lessonOperation.publication?.hidden === 1 ? 'Rút bản công khai' : 'Lưu riêng tư'
 }
 
 async function showVisibility(id) {
@@ -873,12 +877,11 @@ lessonDialog.addEventListener('submit', async event => {
       if (data.get('visibility') === 'public' && !publication) {
         const row = await accountRequest(`library/publish/${encodeURIComponent(id)}`, 'POST', { authorized: data.has('authorized') }, account.username)
         publications.set(id, row)
-      } else if (data.get('visibility') === 'private' && publication && !publication.hidden) {
+      } else if (data.get('visibility') === 'private' && publication && publication.hidden !== 2) {
         await accountRequest(`library/${publication.id}`, 'DELETE', undefined, account.username)
-        publications.delete(id)
+        if (publication.hidden) publications.set(id, { ...publication, hidden: 2 })
+        else publications.delete(id)
       }
-    } else if (mode === 'moderate') {
-      await accountRequest(`library/${encodeURIComponent(id)}`, 'DELETE', undefined, account.username)
     } else if (mode === 'edit') {
       const message = editLesson(item, data.get('title').trim(), data.get('lyrics'), lessonOperation)
       if (message) return fail(message)
@@ -896,7 +899,7 @@ lessonDialog.addEventListener('submit', async event => {
     }
     lessonDialog.close()
     if (screen === 'library') renderLibrary()
-    toast(mode === 'delete' ? 'Đã xóa bài.' : mode === 'moderate' ? 'Đã gỡ khỏi thư viện chung.' : 'Đã lưu bài.')
+    toast(mode === 'delete' ? 'Đã xóa bài.' : 'Đã lưu bài.')
   } catch (error) {
     fail(error.status === 409 ? 'Bài đã được quản trị viên gỡ khỏi thư viện chung.' : 'Chưa lưu được thay đổi. Cậu thử lại nhé.')
   } finally { controls.forEach((control, i) => { control.disabled = originalStates[i] }); submit.disabled = false }
@@ -1875,6 +1878,7 @@ reviewDialog.addEventListener('close', () => {
 
 const actions = {
   study: () => navigate('study'), library: () => navigate('library'), saved: () => navigate('saved'),
+  admin: () => navigate('admin'),
   dictionary: () => navigate('dictionary'),
   'catalog-word': element => {
     const word = catalog.items[Number(element.dataset.index)]
@@ -1921,7 +1925,6 @@ const actions = {
   'lesson-visibility': element => requireAccount(() => showVisibility(element.dataset.id)),
   'edit-lesson': element => openLessonDialog('edit', element.dataset.id),
   'delete-lesson': element => openLessonDialog('delete', element.dataset.id),
-  'moderate-lesson': element => openLessonDialog('moderate', element.dataset.id),
   'public-page': element => { libraryPage += Number(element.dataset.step); loadLibrary() },
   'retry-library': loadLibrary,
   word: element => {
@@ -2022,7 +2025,7 @@ document.addEventListener('keydown', event => {
   }
 })
 window.speechSynthesis?.getVoices()
-navigate('study')
+navigate(location.hash === '#quan-tri' ? 'admin' : 'study')
 try {
   const session = await accountRequest('session')
   if (!account && !authDialog.open) activateAccount(session)
