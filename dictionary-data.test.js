@@ -10,11 +10,18 @@ const direct = parseVietnameseWiktionary(JSON.stringify({
   word: '銀行', forms: ['银行'], meanings: ['Ngân hàng.'],
 }))
 
-test('prefers Vietnamese definitions linked directly to the Chinese entry', () => {
-  assert.deepEqual(lookupVietnamese('银行', direct, englishPivot), {
+test('prefers CVDICT when both Vietnamese sources have the word', () => {
+  for (const word of ['銀行', '银行']) {
+    const result = lookupVietnamese(word, direct, englishPivot)
+    assert.equal(result.source, 'cvdict')
+    assert.deepEqual(result.entries[0].meanings, ['ngân hàng'])
+  }
+})
+
+test('falls back to Wiktionary when CVDICT has no entry', () => {
+  assert.deepEqual(lookupVietnamese('银行', direct, new Map()), {
     source: 'wiktionary', entries: [{ word: '銀行', meanings: ['Ngân hàng.'] }],
   })
-  assert.equal(lookupVietnamese('銀行', direct, englishPivot).source, 'wiktionary')
 })
 
 test('marks English-pivot definitions separately and indexes both scripts', () => {

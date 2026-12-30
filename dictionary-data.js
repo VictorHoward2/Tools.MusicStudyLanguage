@@ -34,9 +34,9 @@ export function parseVietnameseWiktionary(text) {
 
 export function lookupVietnamese(word, direct, viaEnglish) {
   const simplified = simplify(word)
-  const wiktionary = direct.get(word) ?? direct.get(simplified)
-  if (wiktionary?.length) return { source: 'wiktionary', entries: wiktionary.slice(0, 4) }
   const translated = viaEnglish.get(word) ?? viaEnglish.get(simplified)
   if (translated?.length) return { source: 'cvdict', entries: translated.slice(0, 8) }
+  const wiktionary = direct.get(word) ?? direct.get(simplified)
+  if (wiktionary?.length) return { source: 'wiktionary', entries: wiktionary.slice(0, 4) }
   return null
 }
