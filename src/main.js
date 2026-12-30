@@ -85,7 +85,7 @@ function wordKey(word) { return `${word.text}|${word.pinyin}` }
 app.innerHTML = `
   <aside class="sidebar" id="sidebar">
     <a href="${esc(root)}" class="brand" data-action="study" aria-label="Hán Ca, phòng học">
-      <span class="logo">${icon('audio-lines')}</span><span><strong>Hán Ca</strong><small>CHINESE THROUGH SONGS</small></span>
+      <img class="logo" src="/han-ca-logo.png" width="43" height="43" alt=""><span><strong>Hán Ca</strong><small>CHINESE THROUGH SONGS</small></span>
     </a>
     <p class="sidebar-label">KHÔNG GIAN HỌC</p>
     <nav aria-label="Điều hướng chính">

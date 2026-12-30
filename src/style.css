@@ -27,8 +27,7 @@ h1, h2, h3, p { margin: 0; }
 
 .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 3; display: flex; flex-direction: column; width: 236px; padding: 32px 20px 20px; background: var(--forest); color: #ebf2e9; }
 .brand { display: flex; align-items: center; gap: 12px; margin: 0 0 52px 9px; width: fit-content; text-decoration: none; }
-.logo { display: grid; place-items: center; width: 43px; height: 43px; border-radius: 13px; color: #173d32; background: #d4e9c8; }
-.logo svg { width: 25px; height: 25px; stroke-width: 2; }
+.logo { display: block; flex-shrink: 0; width: 43px; height: 43px; border-radius: 11px; object-fit: contain; }
 .brand strong { display: block; font: 650 27px/.96 var(--display); letter-spacing: -.55px; }
 .brand small { display: block; margin-top: 8px; color: #a9c2b5; font-size: 7.5px; font-weight: 700; letter-spacing: 1px; white-space: nowrap; }
 .sidebar-label { margin: 0 0 13px 12px; color: #a9c4b6; font-size: 9.5px; font-weight: 700; letter-spacing: 1.35px; }
