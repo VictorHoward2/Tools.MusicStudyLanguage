@@ -329,10 +329,18 @@ authDialog.addEventListener('submit', async event => {
     if (mode === 'activate') { activationToken = undefined; navigate(user.admin ? 'admin' : 'study') }
     toast(mode === 'activate' ? 'Đã kích hoạt tài khoản.' : mode === 'register' ? 'Đã tạo tài khoản.' : 'Đã đăng nhập.')
   } catch (error) {
+    if (mode === 'activate') {
+      authError({
+        400: 'Mật khẩu cần ít nhất 12 ký tự và tối đa 256 byte.',
+        403: 'Trang không gửi được yêu cầu kích hoạt. Cậu hãy mở lại liên kết trên hanca.thichtuhoc.com rồi thử lại.',
+        404: 'Liên kết đã dùng hoặc hết hạn. Nếu vừa đặt mật khẩu, hãy thử đăng nhập bằng mật khẩu đó.',
+        429: 'Có quá nhiều lần thử. Cậu đợi một lúc rồi thử lại nhé.',
+      }[error.status] ?? 'Chưa xác nhận được kết quả kích hoạt. Cậu hãy thử đăng nhập bằng mật khẩu vừa đặt. Nếu chưa được, mở lại liên kết kích hoạt.')
+      return
+    }
     authError({
       400: 'Tên đăng nhập hoặc mật khẩu chưa đúng định dạng.',
       401: 'Tên đăng nhập hoặc mật khẩu không đúng.',
-      404: 'Liên kết kích hoạt đã dùng hoặc đã hết hạn.',
       409: 'Tên đăng nhập đã được sử dụng.',
       429: 'Có quá nhiều lần thử. Hãy đợi một lúc rồi thử lại.',
     }[error.status] ?? 'Chưa kết nối được với máy chủ. Hãy thử lại.')

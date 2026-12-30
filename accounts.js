@@ -195,14 +195,18 @@ export function accountRoutes({ dbPath, publicOrigin, admins = [] }) {
   }
   const isAdmin = account => Boolean(account && admins.includes(account.id))
   const sessionData = account => ({ username: account.username, admin: isAdmin(account), profile: JSON.parse(account.profile) })
-  function openSession(req, res, account) {
+  function createSession(req, account) {
     const existing = sessionToken(req)
     if (existing) dropSession.run(digest(existing))
     const token = randomBytes(32).toString('hex')
     addSession.run(digest(token), account.id, Date.now() + sessionLife)
+    return token
+  }
+  function sendSession(res, account, token) {
     res.cookie(cookieName, token, { ...cookie, maxAge: sessionLife })
     return res.json(sessionData(account))
   }
+  const openSession = (req, res, account) => sendSession(res, account, createSession(req, account))
 
   router.use((req, res, next) => {
     res.set('Cache-Control', 'no-store')
@@ -277,16 +281,19 @@ export function accountRoutes({ dbPath, publicOrigin, admins = [] }) {
     running++
     try { key = await deriveKey(password, salt, 64, scryptOptions) } finally { running-- }
     db.exec('BEGIN IMMEDIATE')
+    let session
     try {
       const used = consumeActivation.run(tokenHash, Date.now()).changes
-      if (used) setCredentials.run(salt.toString('hex'), key.toString('hex'), account.id)
+      if (used) {
+        setCredentials.run(salt.toString('hex'), key.toString('hex'), account.id)
+        session = createSession(req, account)
+      }
       db.exec('COMMIT')
-      if (!used) return res.sendStatus(404)
     } catch (error) {
       db.exec('ROLLBACK')
       throw error
     }
-    return openSession(req, res, account)
+    return session ? sendSession(res, account, session) : res.sendStatus(404)
   })
   router.get('/session', (req, res) => {
     const account = accountFor(req)
