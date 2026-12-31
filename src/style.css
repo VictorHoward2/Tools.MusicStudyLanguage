@@ -333,6 +333,16 @@ input[type="checkbox"] { accent-color: #286451; }
 #toast { position: fixed; right: 18px; bottom: 18px; z-index: 4; max-width: min(360px, calc(100% - 36px)); padding: 10px 13px; border-radius: 8px; background: #235a48; color: #fff; font-size: 12px; opacity: 0; pointer-events: none; transform: translateY(8px); transition: opacity .18s, transform .18s; }
 #toast.visible { opacity: 1; transform: translateY(0); }
 
+.site-cat { position: fixed; right: max(11px, env(safe-area-inset-right)); bottom: calc(9px + env(safe-area-inset-bottom)); z-index: 2; display: flex; flex-direction: column; align-items: flex-end; gap: 1px; pointer-events: none; }
+.site-cat-pet { display: block; position: relative; width: 68px; height: 56px; border: 0; border-radius: 14px; padding: 0; color: inherit; background: transparent; pointer-events: auto; touch-action: manipulation; }
+.site-cat-pet canvas { display: block; width: 100%; height: 100%; }
+.site-cat[data-mode="mouse"] .site-cat-pet { pointer-events: none; }
+.site-cat-pet.is-following { position: fixed; top: 0; left: 0; }
+.site-cat-toggle { min-height: 31px; padding: 4px 9px; border: 1px solid #d7e4d8; border-radius: 8px; color: #3b6151; background: #fffefa; box-shadow: 0 1px 5px #183b3414; font-size: 11px; pointer-events: auto; touch-action: manipulation; }
+.site-cat-toggle:hover { background: #edf4ea; }
+body:has(dialog[open], .nav-open) .site-cat { visibility: hidden; }
+#app:has(.site-cat-pet:not([hidden])) #toast { bottom: calc(99px + env(safe-area-inset-bottom)); }
+
 @media (max-width: 1120px) {
   .sidebar { width: 200px; padding-inline: 13px; }
   .workspace { margin-left: 200px; }

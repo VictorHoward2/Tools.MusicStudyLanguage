@@ -10,6 +10,7 @@ import { accountRequest, includeGuestData, profileFromState, startProfileSync, s
 import { pronunciationMatch } from './pronunciation.js'
 import { canRecord, recordLocally, segmentsToVtt, transcribeLocally } from './local-speech.js'
 import { renderAdmin } from './admin.js'
+import { mountCat } from './cat.js'
 import './style.css'
 
 const icons = import.meta.glob('/node_modules/lucide-static/icons/{audio-lines,music-2,library-big,book-open,book-search,bookmark,circle-help,chevron-right,arrow-up-right,headphones,plus,volume-2,arrow-left,arrow-right,pen-line,sparkles,upload,link-2,x,check,play,rotate-ccw,languages,list,align-left,type,download,search,eye,eye-off,menu,user-round,log-out,mic,square}.svg', { eager: true, query: '?raw', import: 'default' })
@@ -196,6 +197,8 @@ app.innerHTML = `
   </dialog>
   <dialog id="review-dialog" aria-labelledby="review-title"></dialog>
   <div id="toast" role="status" aria-live="polite"></div>`
+
+mountCat(app)
 
 const main = document.querySelector('#main')
 const importDialog = document.querySelector('#import-dialog')
